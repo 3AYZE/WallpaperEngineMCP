@@ -1,0 +1,34 @@
+/* Reusable authoring overlay; leaves the host wallpaper's CSS intact. */
+#mcp-layer-canvas {
+  position: fixed;
+  box-sizing: border-box;
+  transform-origin: center center;
+  pointer-events: none;
+  z-index: 10;
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+}
+#mcp-layer-canvas .mcp-layer-element {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+  margin: 0;
+  padding: 0;
+  will-change: auto;
+}
+#mcp-layer-canvas .mcp-layer-image,
+#mcp-layer-canvas .mcp-layer-shape {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  overflow: visible;
+}
+#mcp-layer-canvas .mcp-layer-text {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+}

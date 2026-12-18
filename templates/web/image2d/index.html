@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Layered Image Wallpaper</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="world" aria-label="Animated image wallpaper">
+    <div id="layers">
+      <!-- MCP_IMAGE_LAYERS -->
+      <canvas id="particles-back" class="particle-plane" aria-hidden="true"></canvas>
+      <canvas id="particles-mid" class="particle-plane" aria-hidden="true"></canvas>
+      <canvas id="particles" class="particle-plane" aria-hidden="true"></canvas>
+    </div>
+    <div id="light" aria-hidden="true"></div>
+    <div id="vignette" aria-hidden="true"></div>
+  </main>
+  <script src="image-settings.js"></script>
+  <script src="wallpaper.js"></script>
+</body>
+</html>

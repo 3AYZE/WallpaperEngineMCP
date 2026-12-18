@@ -1,0 +1,29 @@
+{
+  "type": "web",
+  "title": "Layered Image",
+  "description": "Offline image-based layered 2D Web wallpaper.",
+  "file": "index.html",
+  "general": {
+    "supportsaudioprocessing": true,
+    "properties": {
+      "particles": {"text":"Particles","type":"bool","value":true,"order":1},
+      "particlecount": {"text":"Particle count","type":"slider","value":55,"min":0,"max":180,"order":2},
+      "parallax": {"text":"Pointer parallax","type":"bool","value":true,"order":3},
+      "idle": {"text":"Subtle idle motion","type":"bool","value":true,"order":4},
+      "motionspeed": {"text":"Animation speed","type":"slider","value":1,"min":0,"max":3,"fraction":true,"precision":2,"order":5},
+      "effectintensity": {"text":"Effects intensity","type":"slider","value":1,"min":0,"max":2,"fraction":true,"precision":2,"order":6},
+      "rain": {"text":"Rain","type":"bool","value":false,"order":7},
+      "snow": {"text":"Snow","type":"bool","value":false,"order":8},
+      "dust": {"text":"Dust","type":"bool","value":true,"order":9},
+      "glow": {"text":"Atmospheric glow","type":"slider","value":0.66,"min":0,"max":1,"fraction":true,"precision":2,"order":10},
+      "brightness": {"text":"Brightness","type":"slider","value":0.93,"min":0.5,"max":1.5,"fraction":true,"precision":2,"order":11},
+      "saturation": {"text":"Saturation","type":"slider","value":0.88,"min":0,"max":2,"fraction":true,"precision":2,"order":12},
+      "audioreactive": {"text":"Audio reaction","type":"bool","value":false,"order":13},
+      "quality": {"text":"Quality level","type":"slider","value":2,"min":1,"max":3,"order":14},
+      "maxfps": {"text":"Animation FPS cap","type":"slider","value":60,"min":15,"max":60,"order":15},
+      "parallaxintensity": {"text":"Parallax intensity","type":"slider","value":1,"min":0,"max":2,"fraction":true,"precision":2,"order":16},
+      "reducedmotion": {"text":"Reduce animation","type":"bool","value":false,"order":17},
+      "mist": {"text":"Atmospheric mist","type":"bool","value":false,"order":18}
+    }
+  }
+}

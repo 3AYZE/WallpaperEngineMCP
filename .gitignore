@@ -1,0 +1,18 @@
+# Local Python environment and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local runtime data (machine paths, project names, backups, screenshots)
+backups/
+cache/
+logs/
+state/
+/*.png
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+mcp_config.local.json

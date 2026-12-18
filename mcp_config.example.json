@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "wallpaper-engine": {
+      "command": "C:/path/to/WallpaperEngineMCP/.venv/Scripts/python.exe",
+      "args": ["C:/path/to/WallpaperEngineMCP/server.py"],
+      "env": {
+        "WALLPAPER_ENGINE_INSTALL_ROOT": "C:/Program Files (x86)/Steam/steamapps/common/wallpaper_engine",
+        "WALLPAPER_ENGINE_MYPROJECTS": "C:/Program Files (x86)/Steam/steamapps/common/wallpaper_engine/projects/myprojects",
+        "WALLPAPER_ENGINE_UI_AUTOMATION_ENABLED": "false"
+      }
+    }
+  }
+}
