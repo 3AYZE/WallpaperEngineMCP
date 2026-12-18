@@ -21,6 +21,7 @@ from . import ui_control as ui
 TRANSITION_DELAY_SECONDS = 0.30
 WINDOW_DISCOVERY_ATTEMPTS = 24
 OBSERVATION_ATTEMPTS = 16
+OPEN_RECENT_OBSERVATION_ATTEMPTS = 3
 MAX_PROJECT_CARDS = 64
 UIA_TIMEOUT_SECONDS = 15.0
 BUILTIN_PRIMITIVE_PRIORITY = ("cube", "box", "plane", "sphere")
@@ -1624,24 +1625,47 @@ def _reattest_open_workspace_from_recent(active: dict[str, Any]) -> dict[str, An
     if state.get("state") != "workspace" or not state.get("titleVisible"):
         raise EditorWorkflowError("existing editor workspace does not match the active project title/workspace")
 
-    open_recent = _open_recent_target(snapshot)
-    if open_recent is None:
-        file_target = _unique_named_target(snapshot, name="File", control_types={"button"})
-        open_recent = _closed_file_menu_open_recent_hover_target(snapshot)
-        if file_target is None or open_recent is None:
-            raise EditorWorkflowError("File menu is not uniquely available for exact-project re-verification")
-        _click_with_capture("editor", file_target, action_name="File menu for project re-verification", actions=[])
+    recent_snapshot = snapshot
+    recent_paths: list[str] = []
+    for attempt in range(OPEN_RECENT_OBSERVATION_ATTEMPTS):
+        current_snapshot = snapshot if attempt == 0 else recent_snapshot
+        open_recent = _open_recent_target(current_snapshot)
+        if open_recent is not None:
+            hover_target = open_recent
+        else:
+            file_target = _unique_named_target(
+                current_snapshot,
+                name="File",
+                control_types={"button"},
+            )
+            hover_target = _closed_file_menu_open_recent_hover_target(current_snapshot)
+            if file_target is None or hover_target is None:
+                raise EditorWorkflowError(
+                    "File menu is not uniquely available for exact-project re-verification"
+                )
+            _click_with_capture(
+                "editor",
+                file_target,
+                action_name="File menu for project re-verification",
+                actions=[],
+            )
 
-    _capture_verified_window(verified, "editor")
-    _focus_role("editor")
-    _hover_role("editor", open_recent[0], open_recent[1])
-    time.sleep(TRANSITION_DELAY_SECONDS)
-    info = _select_role_window("editor")
-    if info is None:
-        raise EditorWorkflowError("verified editor disappeared while reading Open Recent")
-    verified = _reverify_role(info, "editor", require_foreground=False)
-    recent_snapshot = _uia_snapshot_for_window(verified, "editor")
-    recent_paths = _recent_project_json_paths(recent_snapshot)
+        info = _select_role_window("editor")
+        if info is None:
+            raise EditorWorkflowError("verified editor disappeared while reading Open Recent")
+        verified = _reverify_role(info, "editor", require_foreground=False)
+        _capture_verified_window(verified, "editor")
+        _focus_role("editor")
+        _hover_role("editor", hover_target[0], hover_target[1])
+        time.sleep(TRANSITION_DELAY_SECONDS)
+        info = _select_role_window("editor")
+        if info is None:
+            raise EditorWorkflowError("verified editor disappeared while reading Open Recent")
+        verified = _reverify_role(info, "editor", require_foreground=False)
+        recent_snapshot = _uia_snapshot_for_window(verified, "editor")
+        recent_paths = _recent_project_json_paths(recent_snapshot)
+        if recent_paths:
+            break
     expected_project_json = _normalize_path(str(active["projectJson"]))
     if not recent_paths:
         try:

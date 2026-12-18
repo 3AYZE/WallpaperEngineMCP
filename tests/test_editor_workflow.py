@@ -1343,6 +1343,59 @@ def test_dismiss_editor_overlay_handles_menu_hiding_workspace_markers(
     assert workflow._session_snapshot() is not None
 
 
+def test_existing_workspace_retries_open_recent_until_path_appears(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    active = {**ACTIVE, "mainFilePath": ACTIVE_MAIN}
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=101)
+    open_recent = _element(
+        name="Open Recent\ue250",
+        control_type="ControlType.ListItem",
+        left=10,
+        top=110,
+        width=160,
+        height=28,
+    )
+    recent = _element(
+        name=ACTIVE["projectJson"],
+        control_type="ControlType.Button",
+        left=175,
+        top=120,
+        width=680,
+        height=28,
+    )
+    snapshots = iter(
+        [_snapshot(open_recent), _snapshot(open_recent), _snapshot(open_recent, recent)]
+    )
+    hovers: list[tuple[str, int, int]] = []
+
+    monkeypatch.setattr(workflow, "_EDITOR_SESSION", None)
+    monkeypatch.setattr(workflow, "_active_descriptor", lambda: active)
+    monkeypatch.setattr(ui, "_BACKEND", backend)
+    monkeypatch.setattr(workflow, "_select_role_window", lambda role: _session_window())
+    monkeypatch.setattr(workflow, "_reverify_role", lambda info, role, require_foreground: info)
+    monkeypatch.setattr(workflow, "_semantic_state", lambda snapshot, active: _workspace_state())
+    monkeypatch.setattr(workflow, "_uia_snapshot_for_window", lambda info, role="editor": next(snapshots))
+    monkeypatch.setattr(workflow, "_capture_verified_window", lambda info, role: {"hwnd": info.hwnd})
+    monkeypatch.setattr(workflow, "_focus_role", lambda role: {"foreground": True, "role": role})
+    monkeypatch.setattr(
+        workflow,
+        "_hover_role",
+        lambda role, x, y: hovers.append((role, x, y)) or {"success": True, "x": x, "y": y},
+    )
+    monkeypatch.setattr(workflow, "_dismiss_editor_overlay_with_escape", lambda active, function: None)
+    monkeypatch.setattr(workflow.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(workflow.core, "myprojects_root", lambda: Path(ACTIVE["path"]).parent)
+
+    result = workflow._reattest_open_workspace_from_recent(active)
+
+    assert result["attested"] is True
+    assert len(hovers) == 2
+    assert hovers[0] == hovers[1]
+    assert hovers[0][0] == "editor"
+    assert workflow._session_snapshot() is not None
+
+
 def test_existing_workspace_rejects_wrong_open_recent_project(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
