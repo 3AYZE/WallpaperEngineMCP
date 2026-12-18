@@ -306,6 +306,137 @@ def test_project_picker_semantics_keep_duplicate_titles_separate() -> None:
     assert all("Selected Project" in card["texts"] for card in state["cards"])
 
 
+def test_project_picker_2950_grid_cards_and_footer_path() -> None:
+    snapshot = {
+        "window": {
+            "clientWidth": 1475,
+            "clientHeight": 1101,
+            "title": "Wallpaper UI",
+        },
+        "elements": [
+            _element(name="Open Wallpaper", class_name="modal-title", left=46, top=56, width=1383, height=26),
+            _element(
+                name="Search",
+                automation_id="WallpaperSearchFilter",
+                control_type="ControlType.Edit",
+                left=46,
+                top=112,
+                width=1173,
+                height=34,
+            ),
+            _element(
+                class_name="wallpaperBrowseInner wallpaperThumbnailGrid",
+                control_type="ControlType.Group",
+                left=47,
+                top=162,
+                width=1381,
+                height=160,
+            ),
+            _element(name="Selected Project", left=390, top=297, width=138, height=13),
+            _element(name=ACTIVE_MAIN, left=46, top=1019, width=500, height=13),
+            _element(name="OK", class_name="btn btn-primary", control_type="ControlType.Hyperlink", left=1210, top=1019, width=101, height=26),
+            _element(name="Cancel", class_name="btn btn-default", control_type="ControlType.Hyperlink", left=1319, top=1019, width=100, height=26),
+        ],
+    }
+    state = workflow._semantic_state(snapshot, ACTIVE)
+    assert state["state"] == "project_picker"
+    assert state["cards"] == [{"id": "grid-0", "center": (459, 303), "texts": ["Selected Project"]}]
+    assert state["visiblePaths"] == [ACTIVE_MAIN]
+    assert state["ok"] is not None
+
+
+def test_welcome_2950_semantic_state() -> None:
+    snapshot = {
+        "window": {
+            "clientWidth": 1475,
+            "clientHeight": 1101,
+            "title": "Wallpaper UI",
+        },
+        "elements": [
+            _element(name="Welcome", left=34, top=7, width=80, height=16),
+            _element(
+                name="\uf15b Create Wallpaper Drop wallpaper file here Supported file types: .html",
+                class_name="btn btn-primary editorWelcomeWallpaperNewBtn",
+                control_type="ControlType.Hyperlink",
+                left=40,
+                top=200,
+                width=300,
+                height=100,
+            ),
+            _element(
+                name="View all Projects",
+                class_name="btn btn-default editorWelcomeWallpaperTemplateBtn",
+                control_type="ControlType.Hyperlink",
+                left=751,
+                top=317,
+                width=271,
+                height=51,
+            ),
+        ],
+    }
+    state = workflow._semantic_state(snapshot, ACTIVE)
+    assert state["state"] == "welcome"
+    assert state["viewAll"] is not None
+
+
+def test_workspace_2950_web_editor_layout() -> None:
+    snapshot = {
+        "window": {
+            "clientWidth": 1475,
+            "clientHeight": 1101,
+            "title": "Wallpaper UI",
+        },
+        "elements": [
+            _element(
+                class_name="WPEUIPreview",
+                control_type="ControlType.Window",
+                left=314,
+                top=94,
+                width=1149,
+                height=995,
+            ),
+            _element(name="Selected Project - ", left=34, top=7, width=200, height=16),
+            _element(name="Imported Files", left=37, top=70, width=90, height=17),
+            _element(name="Preview", left=339, top=70, width=51, height=17),
+            _element(
+                name="\ue022 index.html",
+                class_name="btn activeBackHighlight editorTreeViewSceneGraphBtn",
+                control_type="ControlType.Hyperlink",
+                left=37,
+                top=100,
+                width=100,
+                height=20,
+            ),
+        ],
+    }
+    state = workflow._semantic_state(snapshot, ACTIVE)
+    assert state["state"] == "workspace"
+    assert state["viewportVisible"] is True
+    assert state["hierarchyVisible"] is True
+    assert state["propertiesVisible"] is False
+    assert state["webEditorLayout"] is True
+    assert state["titleVisible"] is True
+
+
+def test_wait_for_editor_state_tolerates_transient_previous_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    states = iter([
+        {"state": "welcome"},
+        {"state": "project_picker"},
+    ])
+    monkeypatch.setattr(
+        workflow,
+        "_capture_semantic_state",
+        lambda active: ({}, next(states)),
+    )
+    monkeypatch.setattr(workflow.time, "sleep", lambda seconds: None)
+    _, state = workflow._wait_for_editor_state(
+        ACTIVE,
+        {"project_picker"},
+        transient={"welcome"},
+    )
+    assert state["state"] == "project_picker"
+
+
 def test_project_picker_exposes_only_visible_footer_path() -> None:
     snapshot = {
         "window": _window(),
@@ -571,10 +702,49 @@ def test_public_tool_requires_active_project(monkeypatch: pytest.MonkeyPatch) ->
         workflow.open_active_project_in_editor()
 
 
+def test_browser_editor_target_uses_semantic_uia(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        workflow,
+        "_uia_snapshot",
+        lambda role: {
+            "window": {
+                "clientWidth": 1475,
+                "clientHeight": 1101,
+                "title": "Wallpaper UI",
+            },
+            "elements": [
+                _element(
+                    name="Wallpaper Editor",
+                    class_name="btn btn-primary",
+                    control_type="ControlType.Hyperlink",
+                    left=18,
+                    top=950,
+                    width=250,
+                    height=26,
+                )
+            ],
+        },
+    )
+    assert workflow._browser_editor_target() == (143, 963)
+
+
+def test_library_target_prefers_semantic_browser_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(workflow, "_capture_role", lambda role: {"png": b"frame"})
+    monkeypatch.setattr(workflow, "_browser_editor_target", lambda: (143, 963))
+    monkeypatch.setattr(
+        workflow,
+        "_library_target",
+        lambda png: (_ for _ in ()).throw(AssertionError("pixel fallback must not run")),
+    )
+    monkeypatch.setattr(workflow.time, "sleep", lambda seconds: None)
+    assert workflow._wait_for_library_target() == (143, 963)
+
+
 def test_library_target_requires_two_stable_fresh_captures(monkeypatch: pytest.MonkeyPatch) -> None:
     captures = iter([{"png": b"one"}, {"png": b"two"}, {"png": b"three"}])
     targets = iter([None, (142, 1068), (142, 1068)])
     monkeypatch.setattr(workflow, "_capture_role", lambda role: next(captures))
+    monkeypatch.setattr(workflow, "_browser_editor_target", lambda: None)
     monkeypatch.setattr(
         workflow,
         "_library_target",
@@ -590,6 +760,7 @@ def test_library_target_requires_two_stable_fresh_captures(monkeypatch: pytest.M
 
 def test_library_target_bounded_ambiguity_sends_no_input(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(workflow, "_capture_role", lambda role: {"png": b"frame"})
+    monkeypatch.setattr(workflow, "_browser_editor_target", lambda: None)
     monkeypatch.setattr(
         workflow,
         "_library_target",

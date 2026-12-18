@@ -10,6 +10,7 @@ import ctypes
 import io
 import json
 import os
+import re
 import subprocess
 import time
 from dataclasses import dataclass
@@ -575,6 +576,54 @@ class Win32Backend:
 _BACKEND: Any = Win32Backend()
 
 
+def _process_command_line(pid: int) -> str:
+    """Read one verified process command line through WMI."""
+    import gc
+    import pythoncom
+    import win32com.client
+
+    service = rows = row = None
+    result = ""
+    pythoncom.CoInitialize()
+    try:
+        service = win32com.client.GetObject(r"winmgmts:root\cimv2")
+        rows = service.ExecQuery(
+            f"SELECT CommandLine FROM Win32_Process WHERE ProcessId = {int(pid)}"
+        )
+        for row in rows:
+            value = row.CommandLine
+            result = value if isinstance(value, str) else ""
+            break
+        return result
+    finally:
+        row = None
+        rows = None
+        service = None
+        gc.collect()
+        pythoncom.CoUninitialize()
+
+
+def _window_role(info: EditorWindow) -> str | None:
+    try:
+        command_line = _process_command_line(info.pid)
+    except Exception:
+        return None
+    if not command_line.strip():
+        return None
+    patterns = {
+        "editor": (
+            r'(?i)(?:^|\s)-messagehandler(?:\s+|=)"?WPEhandlerEditor"?(?=\s|$)',
+            r'(?i)(?:^|\s)-window(?:\s+|=)"?editor"?(?=\s|$)',
+        ),
+        "browser": (
+            r'(?i)(?:^|\s)-messagehandler(?:\s+|=)"?WPEhandlerBrowseWallpapers"?(?=\s|$)',
+            r'(?i)(?:^|\s)-window(?:\s+|=)"?browsewallpapers"?(?=\s|$)',
+        ),
+    }
+    matched = [role for role, pair in patterns.items() if all(re.search(p, command_line) for p in pair)]
+    return matched[0] if len(matched) == 1 else None
+
+
 def _select_editor_window() -> EditorWindow | None:
     windows = list(_BACKEND.list_allowed_windows())
     if not windows:
@@ -582,6 +631,9 @@ def _select_editor_window() -> EditorWindow | None:
     editor_titled = [item for item in windows if "editor" in item.title.casefold()]
     if len(editor_titled) == 1:
         return editor_titled[0]
+    editor_role = [item for item in windows if _window_role(item) == "editor"]
+    if len(editor_role) == 1:
+        return editor_role[0]
     foreground = int(_BACKEND.foreground_hwnd() or 0)
     foreground_matches = [item for item in windows if item.hwnd == foreground]
     if len(foreground_matches) == 1:

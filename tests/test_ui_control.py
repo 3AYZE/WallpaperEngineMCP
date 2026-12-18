@@ -371,6 +371,7 @@ def test_multiple_wallpaper_windows_require_disambiguation(
     write_root.mkdir()
     monkeypatch.setenv("WALLPAPER_ENGINE_MYPROJECTS", str(write_root))
     monkeypatch.setattr(ui, "_BACKEND", backend)
+    monkeypatch.setattr(ui, "_window_role", lambda info: None)
     monkeypatch.setattr(ui, "UI_LOG_PATH", write_root / "_mcp" / "ui_actions.jsonl")
     with pytest.raises(ui.UIControlError, match="multiple verified Wallpaper Engine windows"):
         ui.get_editor_window()
@@ -390,6 +391,30 @@ def test_editor_titled_window_wins_when_multiple(
     write_root.mkdir()
     monkeypatch.setenv("WALLPAPER_ENGINE_MYPROJECTS", str(write_root))
     monkeypatch.setattr(ui, "_BACKEND", backend)
+    monkeypatch.setattr(ui, "UI_LOG_PATH", write_root / "_mcp" / "ui_actions.jsonl")
+    result = ui.get_editor_window()
+    assert result["hwnd"] == 101
+
+
+def test_editor_role_window_wins_when_titles_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    backend = FakeBackend(
+        [
+            window(100, pid=200, title="Wallpaper UI"),
+            window(101, pid=201, title="Wallpaper UI"),
+        ]
+    )
+    backend.foreground = 100
+    write_root = tmp_path / "myprojects"
+    write_root.mkdir()
+    monkeypatch.setenv("WALLPAPER_ENGINE_MYPROJECTS", str(write_root))
+    monkeypatch.setattr(ui, "_BACKEND", backend)
+    monkeypatch.setattr(
+        ui,
+        "_window_role",
+        lambda info: "editor" if info.hwnd == 101 else "browser",
+    )
     monkeypatch.setattr(ui, "UI_LOG_PATH", write_root / "_mcp" / "ui_actions.jsonl")
     result = ui.get_editor_window()
     assert result["hwnd"] == 101

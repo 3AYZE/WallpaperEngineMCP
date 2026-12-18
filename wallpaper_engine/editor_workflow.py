@@ -22,7 +22,7 @@ TRANSITION_DELAY_SECONDS = 0.30
 WINDOW_DISCOVERY_ATTEMPTS = 24
 OBSERVATION_ATTEMPTS = 16
 MAX_PROJECT_CARDS = 64
-UIA_TIMEOUT_SECONDS = 6.0
+UIA_TIMEOUT_SECONDS = 15.0
 BUILTIN_PRIMITIVE_PRIORITY = ("cube", "box", "plane", "sphere")
 BACKGROUND_UIA_PATTERNS = (
     "InvokePattern",
@@ -234,6 +234,19 @@ def _library_target(png: bytes) -> tuple[int, int]:
     if target is None:
         raise EditorWorkflowError("current browser capture does not unambiguously show Wallpaper Editor")
     return target
+
+
+def _browser_editor_target() -> tuple[int, int] | None:
+    """Locate the browser's Wallpaper Editor control from semantic UIA first."""
+    try:
+        snapshot = _uia_snapshot("browser")
+    except Exception:
+        return None
+    return _unique_named_target(
+        snapshot,
+        name="Wallpaper Editor",
+        control_types={"button", "hyperlink"},
+    )
 
 
 def _locate_welcome_view_all(image: PILImage.Image) -> tuple[int, int] | None:
@@ -1210,6 +1223,42 @@ def _reattest_open_workspace_from_recent(active: dict[str, Any]) -> dict[str, An
     }
 
 
+def _grid_project_cards(elements: list[dict[str, Any]], window: dict[str, Any]) -> list[dict[str, Any]]:
+    """Derive clickable project cards from the 2.9.50 thumbnail grid title texts."""
+    grid = next(
+        (
+            element
+            for element in elements
+            if "wallpaperthumbnailgrid" in str(element.get("className") or "").casefold()
+            and _element_center(element, window) is not None
+        ),
+        None,
+    )
+    if grid is None:
+        return []
+    try:
+        grid_left = float(grid.get("left", 0.0))
+        grid_top = float(grid.get("top", 0.0))
+        grid_right = grid_left + float(grid.get("width", 0.0))
+        grid_bottom = grid_top + float(grid.get("height", 0.0))
+    except (TypeError, ValueError):
+        return []
+    cards: list[dict[str, Any]] = []
+    for element in elements:
+        if _control_type(element) != "text":
+            continue
+        text = str(element.get("name") or "").strip()
+        center = _element_center(element, window)
+        if not text or center is None:
+            continue
+        if not (grid_left <= center[0] <= grid_right and grid_top <= center[1] <= grid_bottom):
+            continue
+        cards.append({"id": f"grid-{len(cards)}", "center": center, "texts": [text]})
+        if len(cards) > MAX_PROJECT_CARDS:
+            raise EditorWorkflowError("editor project picker exceeded the bounded project-card limit")
+    return cards
+
+
 def _visible_footer_project_paths(snapshot: dict[str, Any]) -> list[str]:
     """Return visible footer file paths confined to one project below myprojects."""
     window = snapshot["window"]
@@ -1305,6 +1354,8 @@ def _semantic_state(snapshot: dict[str, Any], active: dict[str, Any]) -> dict[st
                 if text and text not in titles:
                     titles.append(text)
             cards.append({"id": card_id, "center": center, "texts": titles})
+        if not cards:
+            cards = _grid_project_cards(elements, window)
         paths = _visible_footer_project_paths(snapshot)
         ok = _unique_named_target(snapshot, name="OK", control_types={"button", "hyperlink"})
         cancel = _unique_named_target(snapshot, name="Cancel", control_types={"button", "hyperlink"})
@@ -1318,14 +1369,28 @@ def _semantic_state(snapshot: dict[str, Any], active: dict[str, Any]) -> dict[st
         }
 
     view_all = _unique_named_target(snapshot, name="View all Projects", control_types={"button", "hyperlink"})
-    create = any(str(e.get("name") or "").strip().casefold() == "create wallpaper" for e in elements)
-    if view_all is not None and create:
+    create = any(
+        "create wallpaper" in str(e.get("name") or "").strip().casefold()
+        or "editorwelcomewallpapernewbtn" in str(e.get("className") or "").casefold()
+        for e in elements
+    )
+    welcome_title = any(str(e.get("name") or "").strip().casefold() == "welcome" for e in elements)
+    if view_all is not None and (create or welcome_title):
         return {"state": "welcome", "viewAll": view_all}
 
     classes = [str(e.get("className") or "").casefold() for e in elements]
-    viewport_visible = any("editorlayoutpreview" in value or "previewcontainer" in value for value in classes)
-    hierarchy_visible = any("editorscenegraphrootcontainer" in value for value in classes)
+    viewport_visible = any(
+        "editorlayoutpreview" in value
+        or "previewcontainer" in value
+        or "wpeuipreview" in value
+        for value in classes
+    )
+    hierarchy_visible = any(
+        "editorscenegraphrootcontainer" in value or "editortreeviewscenegraphbtn" in value
+        for value in classes
+    )
     properties_visible = any("editorpropertypaneroot" in value for value in classes)
+    preview_label_visible = False
 
     try:
         client_width = float(window["clientWidth"])
@@ -1356,8 +1421,13 @@ def _semantic_state(snapshot: dict[str, Any], active: dict[str, Any]) -> dict[st
                 hierarchy_visible = True
             if name == "properties" and center[0] >= client_width * 0.70 and center[1] <= client_height * 0.20:
                 properties_visible = True
+            if name == "imported files" and center[0] <= client_width * 0.25 and center[1] <= client_height * 0.20:
+                hierarchy_visible = True
+            if name == "preview" and center[1] <= client_height * 0.20:
+                preview_label_visible = True
 
-    if viewport_visible and hierarchy_visible and properties_visible:
+    new_web_editor_layout = viewport_visible and hierarchy_visible and preview_label_visible and not properties_visible
+    if viewport_visible and hierarchy_visible and (properties_visible or new_web_editor_layout):
         title = str(window.get("title") or "")
         active_title = str(active.get("title") or "").strip()
         title_visible = bool(active_title) and active_title.casefold() in title.casefold()
@@ -1375,14 +1445,17 @@ def _semantic_state(snapshot: dict[str, Any], active: dict[str, Any]) -> dict[st
                 if top <= 28.0 and (text == active_title.casefold() or text.startswith(title_prefix)):
                     title_visible = True
                     break
-        return {
+        result = {
             "state": "workspace",
             "viewportVisible": True,
             "hierarchyVisible": True,
-            "propertiesVisible": True,
+            "propertiesVisible": bool(properties_visible),
             "titleVisible": title_visible,
             "windowTitle": title,
         }
+        if new_web_editor_layout:
+            result["webEditorLayout"] = True
+        return result
 
     return {"state": "unknown"}
 
@@ -1394,11 +1467,13 @@ def _wait_for_library_target() -> tuple[int, int]:
     last_reason = "Wallpaper Editor target not recognized"
     for attempt in range(OBSERVATION_ATTEMPTS):
         capture = _capture_role("browser")
-        try:
-            target = _library_target(capture["png"])
-        except EditorWorkflowError as exc:
-            target = None
-            last_reason = str(exc)
+        target = _browser_editor_target()
+        if target is None:
+            try:
+                target = _library_target(capture["png"])
+            except EditorWorkflowError as exc:
+                target = None
+                last_reason = str(exc)
         if target is not None:
             if target == last_target:
                 stable_count += 1
@@ -1442,14 +1517,20 @@ def _capture_semantic_state(active: dict[str, Any]) -> tuple[dict[str, Any], dic
     return capture, state
 
 
-def _wait_for_editor_state(active: dict[str, Any], allowed: set[str]) -> tuple[dict[str, Any], dict[str, Any]]:
+def _wait_for_editor_state(
+    active: dict[str, Any],
+    allowed: set[str],
+    *,
+    transient: set[str] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     last = "unknown"
+    tolerated = transient or set()
     for attempt in range(OBSERVATION_ATTEMPTS):
         capture, state = _capture_semantic_state(active)
         last = state["state"]
         if last in allowed:
             return capture, state
-        if last != "unknown":
+        if last != "unknown" and last not in tolerated:
             raise EditorWorkflowError(f"unexpected Wallpaper Editor state while waiting: {last}")
         if attempt + 1 < OBSERVATION_ATTEMPTS:
             time.sleep(TRANSITION_DELAY_SECONDS)
@@ -1534,12 +1615,12 @@ def _open_project_from_picker(
         if not isinstance(cancel, tuple):
             raise EditorWorkflowError("project picker search is non-empty and Cancel is not uniquely available")
         _click_with_capture("editor", cancel, action_name="Cancel filtered project picker", actions=actions)
-        _, welcome = _wait_for_editor_state(active, {"welcome"})
+        _, welcome = _wait_for_editor_state(active, {"welcome"}, transient={"project_picker"})
         view_all = welcome.get("viewAll")
         if not isinstance(view_all, tuple):
             raise EditorWorkflowError("View all Projects is not uniquely available after clearing picker state")
         _click_with_capture("editor", view_all, action_name="View all Projects", actions=actions)
-        _, state = _wait_for_editor_state(active, {"project_picker"})
+        _, state = _wait_for_editor_state(active, {"project_picker"}, transient={"welcome"})
         if state.get("searchValue"):
             raise EditorWorkflowError("project picker search filter did not reset after reopen")
 
@@ -1784,6 +1865,7 @@ def get_active_editor_window() -> dict[str, Any]:
         "viewportVisible": bool(state.get("viewportVisible")),
         "hierarchyVisible": bool(state.get("hierarchyVisible")),
         "propertiesVisible": bool(state.get("propertiesVisible")),
+        "webEditorLayout": bool(state.get("webEditorLayout")),
         "verifiedAt": session.get("verifiedAt"),
     }
 
@@ -2456,9 +2538,10 @@ def ensure_active_project_editor() -> dict[str, Any] | str:
         raise EditorWorkflowError(
             "fresh editor attestation does not match the active project's declared main file"
         )
-    if not all(
-        bool(window.get(key))
-        for key in ("viewportVisible", "hierarchyVisible", "propertiesVisible")
+    if not (
+        bool(window.get("viewportVisible"))
+        and bool(window.get("hierarchyVisible"))
+        and (bool(window.get("propertiesVisible")) or bool(window.get("webEditorLayout")))
     ):
         _invalidate_editor_session(
             active,
@@ -2597,10 +2680,10 @@ def open_active_project_in_editor() -> dict[str, Any]:
         if not isinstance(view_all, tuple):
             raise EditorWorkflowError("View all Projects is not uniquely available")
         _click_with_capture("editor", view_all, action_name="View all Projects", actions=actions)
-        _, state = _wait_for_editor_state(active, {"project_picker"})
+        _, state = _wait_for_editor_state(active, {"project_picker"}, transient={"welcome"})
 
     matched_path = _open_project_from_picker(active, state, actions)
-    _, workspace = _wait_for_editor_state(active, {"workspace"})
+    _, workspace = _wait_for_editor_state(active, {"workspace"}, transient={"project_picker"})
     if not workspace.get("titleVisible"):
         raise EditorWorkflowError(
             "editor workspace opened but the active project title is not visible in the verified editor window"
