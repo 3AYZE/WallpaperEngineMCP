@@ -758,6 +758,18 @@ def _verify_uia_element_process(element: dict[str, Any], window: ui.EditorWindow
         raise EditorWorkflowError("UIA element belongs to an unverified process")
 
 
+def _uia_foreground_change_allowed(
+    foreground_before: int,
+    foreground_after: int,
+    window: ui.EditorWindow,
+    *,
+    allow_editor_activation: bool = False,
+) -> bool:
+    if foreground_after == foreground_before:
+        return True
+    return allow_editor_activation and foreground_after == int(window.hwnd)
+
+
 def _run_uia_action(
     info: ui.EditorWindow,
     element: dict[str, Any],
@@ -767,7 +779,7 @@ def _run_uia_action(
     value: str = "",
     allow_editor_activation: bool = False,
 ) -> dict[str, Any]:
-    """Invoke one semantic UIA pattern without mouse, keys, or foreground activation."""
+    """Invoke one semantic UIA pattern without mouse or keys; optional editor activation."""
     if action not in BACKGROUND_UIA_PATTERNS:
         raise EditorWorkflowError("unsupported semantic UIA pattern")
     current = _reverify_role(info, role, require_foreground=False)
@@ -801,8 +813,11 @@ def _run_uia_action(
         raise EditorWorkflowError(f"background UI Automation action failed: {detail[:500]}")
 
     foreground_after = int(ui._BACKEND.foreground_hwnd() or 0)
-    if foreground_after != foreground_before and not (
-        allow_editor_activation and foreground_after == int(current.hwnd)
+    if not _uia_foreground_change_allowed(
+        foreground_before,
+        foreground_after,
+        current,
+        allow_editor_activation=allow_editor_activation,
     ):
         raise EditorWorkflowError(
             "background UI Automation changed foreground ownership; automation stopped fail-closed"
@@ -868,12 +883,14 @@ def _unique_semantic_uia_element(
     require_patterns: set[str] | None = None,
     require_modal: bool = False,
 ) -> dict[str, Any] | None:
-    normalized_names = {name.strip().casefold() for name in names}
+    normalized_names = {
+        _editor_control_label(name).casefold() for name in names
+    }
     matches: list[dict[str, Any]] = []
     for element in _visible_elements(snapshot):
         if not element.get("enabled", True):
             continue
-        if str(element.get("name") or "").strip().casefold() not in normalized_names:
+        if _editor_control_label(element.get("name")).casefold() not in normalized_names:
             continue
         if control_types and _control_type(element) not in control_types:
             continue
@@ -2593,7 +2610,11 @@ def _same_attested_session(first: dict[str, Any], second: dict[str, Any]) -> boo
     )
 
 
-def _semantic_modal_cancel(window: ui.EditorWindow) -> bool:
+def _semantic_modal_cancel(
+    window: ui.EditorWindow,
+    *,
+    allow_editor_activation: bool = False,
+) -> bool:
     """Best-effort semantic cleanup. Never sends Escape or pointer input."""
     snapshot = _uia_snapshot_for_window(window, "editor")
     target = _unique_semantic_uia_element(
@@ -2608,7 +2629,12 @@ def _semantic_modal_cancel(window: ui.EditorWindow) -> bool:
     action = _preferred_uia_action(target, ("InvokePattern", "SelectionItemPattern"))
     if action is None:
         return False
-    _run_uia_action(window, target, action)
+    _run_uia_action(
+        window,
+        target,
+        action,
+        allow_editor_activation=allow_editor_activation,
+    )
     time.sleep(TRANSITION_DELAY_SECONDS)
     return True
 
@@ -2671,7 +2697,12 @@ def create_builtin_primitive(kind: str = "simplest") -> dict[str, Any]:
     add_action = _preferred_uia_action(add_asset)
     if add_action is None:
         raise EditorWorkflowError("Add Asset exposes no supported semantic UI Automation action")
-    add_result = _run_uia_action(verified, add_asset, add_action)
+    add_result = _run_uia_action(
+        verified,
+        add_asset,
+        add_action,
+        allow_editor_activation=True,
+    )
     time.sleep(TRANSITION_DELAY_SECONDS)
 
     creation_action_sent = False
@@ -2731,13 +2762,21 @@ def create_builtin_primitive(kind: str = "simplest") -> dict[str, Any]:
             raise EditorWorkflowError("editor session changed immediately before Point Light creation")
         if _normalize_path(_active_main_file_path(active)) != _normalize_path(expected_main):
             raise EditorWorkflowError("active project main file changed immediately before Point Light creation")
-        light_result = _run_uia_action(verified, fresh_light, light_action)
+        light_result = _run_uia_action(
+            verified,
+            fresh_light,
+            light_action,
+            allow_editor_activation=True,
+        )
         creation_action_sent = True
         time.sleep(TRANSITION_DELAY_SECONDS)
     except Exception:
         if not creation_action_sent:
             try:
-                _semantic_modal_cancel(modal_window)
+                _semantic_modal_cancel(
+                    modal_window,
+                    allow_editor_activation=True,
+                )
             except Exception:
                 pass
         raise
@@ -2836,7 +2875,12 @@ def save_active_project_editor() -> dict[str, Any]:
         )
         if not _same_attested_session(latest_session, session):
             raise EditorWorkflowError("editor session changed before opening File menu")
-        menu_action_result = _run_uia_action(verified, file_target, file_action)
+        menu_action_result = _run_uia_action(
+            verified,
+            file_target,
+            file_action,
+            allow_editor_activation=True,
+        )
         time.sleep(TRANSITION_DELAY_SECONDS)
         snapshot = _uia_snapshot_for_window(verified, "editor")
         save_target = _unique_semantic_uia_element(
@@ -2868,7 +2912,12 @@ def save_active_project_editor() -> dict[str, Any]:
     )
     if fresh_save is None or _uia_selector(fresh_save) != _uia_selector(save_target):
         raise EditorWorkflowError("Save semantic target changed before invocation")
-    save_result = _run_uia_action(verified, fresh_save, save_action)
+    save_result = _run_uia_action(
+        verified,
+        fresh_save,
+        save_action,
+        allow_editor_activation=True,
+    )
     time.sleep(TRANSITION_DELAY_SECONDS)
 
     _, post_session, post_window, post_state = _require_attested_editor_context(

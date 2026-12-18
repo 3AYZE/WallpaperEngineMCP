@@ -1552,7 +1552,11 @@ def test_create_builtin_primitive_rejects_ambiguous_option_without_creation(
         [_add_asset_snapshot(), _point_light_modal_snapshot(duplicate_light=True)],
     )
     actions = _install_semantic_action_recorder(monkeypatch)
-    monkeypatch.setattr(workflow, "_semantic_modal_cancel", lambda window: False)
+    monkeypatch.setattr(
+        workflow,
+        "_semantic_modal_cancel",
+        lambda window, **kwargs: False,
+    )
     with pytest.raises(workflow.EditorWorkflowError, match="ambiguous"):
         workflow.create_builtin_primitive("point_light")
     assert actions == [("+ Add Asset", "InvokePattern")]
@@ -1575,6 +1579,52 @@ def test_save_active_project_editor_requires_attested_session(
     monkeypatch.setattr(ui, "_BACKEND", backend)
     with pytest.raises(workflow.EditorWorkflowError, match="not attested"):
         workflow.save_active_project_editor()
+    assert backend.hotkeys == []
+
+
+def test_create_builtin_point_light_allows_only_editor_activation_allowance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=101)
+    modal = _point_light_modal_snapshot()
+    _install_high_level_mutation_context(
+        monkeypatch,
+        backend,
+        [_add_asset_snapshot(), modal, modal],
+    )
+    calls: list[tuple[str, bool]] = []
+
+    def run_action(
+        info,
+        element,
+        action,
+        *,
+        role="editor",
+        value="",
+        allow_editor_activation=False,
+    ):
+        calls.append(
+            (str(element.get("name") or ""), bool(allow_editor_activation))
+        )
+        return {
+            "success": True,
+            "action": action,
+            "foregroundChanged": True,
+            "editorActivated": True,
+            "physicalMouseUsed": False,
+            "globalKeyboardUsed": False,
+        }
+
+    monkeypatch.setattr(workflow, "_run_uia_action", run_action)
+    result = workflow.create_builtin_primitive("point_light")
+    assert result["success"] is True
+    assert calls == [("+ Add Asset", True), ("Light", True)]
+    assert result["foregroundChanged"] is True
+    assert result["physicalMouseUsed"] is False
+    assert result["globalKeyboardUsed"] is False
+    assert backend.clicks == []
+    assert backend.moves == []
+    assert backend.keys == []
     assert backend.hotkeys == []
 
 
@@ -1626,6 +1676,78 @@ def test_save_active_project_editor_uses_semantic_uia_once(
     assert result["success"] is True
     assert result["saveAction"] == "UIA:InvokePattern:Save"
     assert actions == [("Save", "InvokePattern")]
+    assert result["physicalMouseUsed"] is False
+    assert result["globalKeyboardUsed"] is False
+    assert backend.clicks == []
+    assert backend.moves == []
+    assert backend.keys == []
+    assert backend.hotkeys == []
+
+
+def test_semantic_uia_target_label_ignores_icon_glyphs() -> None:
+    snapshot = _snapshot(
+        _element(
+            name="\uf0c7 Save",
+            control_type="ControlType.Button",
+            patterns=["InvokePattern"],
+            runtime_id=[3, 30],
+        )
+    )
+    target = workflow._unique_semantic_uia_element(
+        snapshot,
+        names={"Save"},
+        control_types={"button", "hyperlink", "listitem", "menuitem"},
+        require_patterns={"InvokePattern", "SelectionItemPattern", "ExpandCollapsePattern"},
+    )
+    assert target is not None
+    assert target["name"] == "\uf0c7 Save"
+
+
+def test_save_active_project_editor_allows_only_editor_activation_allowance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=101)
+    save_snapshot = _snapshot(
+        _element(
+            name="Save",
+            control_type="ControlType.MenuItem",
+            patterns=["InvokePattern"],
+            runtime_id=[3, 30],
+        )
+    )
+    _install_high_level_mutation_context(
+        monkeypatch,
+        backend,
+        [save_snapshot, save_snapshot],
+    )
+    calls: list[tuple[str, bool]] = []
+
+    def run_action(
+        info,
+        element,
+        action,
+        *,
+        role="editor",
+        value="",
+        allow_editor_activation=False,
+    ):
+        calls.append(
+            (str(element.get("name") or ""), bool(allow_editor_activation))
+        )
+        return {
+            "success": True,
+            "action": action,
+            "foregroundChanged": True,
+            "editorActivated": True,
+            "physicalMouseUsed": False,
+            "globalKeyboardUsed": False,
+        }
+
+    monkeypatch.setattr(workflow, "_run_uia_action", run_action)
+    result = workflow.save_active_project_editor()
+    assert result["success"] is True
+    assert calls == [("Save", True)]
+    assert result["foregroundChanged"] is True
     assert result["physicalMouseUsed"] is False
     assert result["globalKeyboardUsed"] is False
     assert backend.clicks == []

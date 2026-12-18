@@ -156,9 +156,11 @@ certify live Wallpaper Engine playback, native Scene rendering, or GPU timing.
 
 Editor-only discovery now has a semantic Windows UI Automation backend. The high-level
 editor mutation path does not move the physical mouse or send global keyboard input.
-On 2.9.50, UI Automation menu actions can bring the verified editor window to the
-foreground; `invoke_editor_action` permits this only for the same attested editor and
-reports `foregroundChanged` and `editorActivated`.
+On 2.9.50, UI Automation actions can bring the verified editor window to the
+foreground; `invoke_editor_action`, `save_active_project_editor`, and
+`create_builtin_primitive` permit this only for the same attested editor.
+`invoke_editor_action` reports `foregroundChanged` and `editorActivated`; the older
+tools keep their existing return fields and report `foregroundChanged`.
 
 - `inspect_editor_accessibility` inspects only the exact attested active-project editor
   HWND and reports exposed names, control types, runtime IDs, process IDs, ancestor
