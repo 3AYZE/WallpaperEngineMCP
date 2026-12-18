@@ -1593,8 +1593,13 @@ def _dismiss_editor_overlay_with_escape(active: dict[str, Any], *, function: str
     for _ in range(2):
         active_now, _, verified, _ = _require_attested_editor_context(
             function=function,
-            require_foreground=True,
+            require_foreground=False,
+            require_workspace_state=False,
         )
+        focused = _focus_role("editor")
+        if not focused.get("foreground"):
+            raise EditorWorkflowError("verified Wallpaper Engine editor window is not foreground")
+        verified = _reverify_role(verified, "editor", require_foreground=True)
         _capture_verified_window(verified, "editor")
         ui._BACKEND.press_key(verified, "escape")
         time.sleep(TRANSITION_DELAY_SECONDS)
@@ -2181,6 +2186,7 @@ def _require_attested_editor_context(
     *,
     function: str,
     require_foreground: bool,
+    require_workspace_state: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any], ui.EditorWindow, dict[str, Any]]:
     """Revalidate only the recorded active-project HWND/PID; never enumerate WPEUI targets."""
     active = _active_descriptor()
@@ -2250,10 +2256,12 @@ def _require_attested_editor_context(
 
     try:
         verified = _reverify_role(info, "editor", require_foreground=False)
-        snapshot = _uia_snapshot_for_window(verified, "editor")
-        state = _semantic_state(snapshot, active)
-        if state.get("state") != "workspace" or not state.get("titleVisible"):
-            raise EditorWorkflowError("attested editor no longer shows the verified active-project workspace")
+        state: dict[str, Any] = {}
+        if require_workspace_state:
+            snapshot = _uia_snapshot_for_window(verified, "editor")
+            state = _semantic_state(snapshot, active)
+            if state.get("state") != "workspace" or not state.get("titleVisible"):
+                raise EditorWorkflowError("attested editor no longer shows the verified active-project workspace")
         latest = _session_snapshot()
         if latest is None or any(
             str(latest.get(key)) != str(session.get(key))

@@ -1308,6 +1308,41 @@ def test_existing_workspace_reattests_exact_first_open_recent_project(
     assert session["visibleSelectedPath"] == ACTIVE_MAIN
 
 
+def test_dismiss_editor_overlay_handles_menu_hiding_workspace_markers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=101)
+    _install_session_test_context(monkeypatch, backend)
+    monkeypatch.setattr(
+        workflow,
+        "_semantic_state",
+        lambda snapshot, active: {
+            "state": "workspace" if backend.keys else "unknown",
+            "titleVisible": bool(backend.keys),
+        },
+    )
+    monkeypatch.setattr(
+        workflow,
+        "_capture_verified_window",
+        lambda info, role: {"hwnd": info.hwnd},
+    )
+    monkeypatch.setattr(
+        workflow,
+        "_focus_role",
+        lambda role: {"foreground": True, "role": role},
+    )
+    monkeypatch.setattr(workflow.time, "sleep", lambda seconds: None)
+
+    workflow._dismiss_editor_overlay_with_escape(
+        {**ACTIVE, "mainFilePath": ACTIVE_MAIN},
+        function="ensure_project_editor",
+    )
+
+    assert backend.keys == [(101, "escape"), (101, "escape")]
+    assert backend.clicks == []
+    assert workflow._session_snapshot() is not None
+
+
 def test_existing_workspace_rejects_wrong_open_recent_project(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
