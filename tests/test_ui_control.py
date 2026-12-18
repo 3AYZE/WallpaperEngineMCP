@@ -296,6 +296,61 @@ def test_backend_attach_thread_input_detaches_every_pair_on_failure(
     ]
 
 
+def test_backend_restore_minimized_window_restores_before_focus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = ui.Win32Backend()
+    expected = window()
+    iconic = iter([True, True, False])
+    restores: list[tuple[int, int]] = []
+
+    monkeypatch.setattr(backend, "describe_allowed_window", lambda hwnd: expected)
+    monkeypatch.setattr(ui.win32gui, "IsIconic", lambda hwnd: next(iconic))
+    monkeypatch.setattr(
+        ui.win32gui,
+        "ShowWindow",
+        lambda hwnd, command: restores.append((hwnd, command)),
+    )
+    monkeypatch.setattr(ui.win32gui, "GetClientRect", lambda hwnd: (0, 0, 1475, 994))
+    monkeypatch.setattr(ui.time, "sleep", lambda seconds: None)
+
+    assert backend.restore_minimized_window(expected) is True
+    assert restores == [(100, ui.win32con.SW_RESTORE)]
+
+
+def test_backend_restore_minimized_window_is_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = ui.Win32Backend()
+    expected = window()
+    sleeps: list[float] = []
+
+    monkeypatch.setattr(backend, "describe_allowed_window", lambda hwnd: expected)
+    monkeypatch.setattr(ui.win32gui, "IsIconic", lambda hwnd: True)
+    monkeypatch.setattr(ui.win32gui, "ShowWindow", lambda hwnd, command: None)
+    monkeypatch.setattr(ui.win32gui, "GetClientRect", lambda hwnd: (0, 0, 160, 28))
+    monkeypatch.setattr(ui.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    with pytest.raises(ui.UIControlError, match="did not restore"):
+        backend.restore_minimized_window(expected)
+    assert len(sleeps) == ui.RESTORE_RETRY_COUNT - 1
+
+
+def test_backend_restore_minimized_window_skips_normal_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = ui.Win32Backend()
+    expected = window()
+    monkeypatch.setattr(backend, "describe_allowed_window", lambda hwnd: expected)
+    monkeypatch.setattr(ui.win32gui, "IsIconic", lambda hwnd: False)
+    monkeypatch.setattr(
+        ui.win32gui,
+        "ShowWindow",
+        lambda hwnd, command: (_ for _ in ()).throw(AssertionError("must not restore normal window")),
+    )
+    assert backend.restore_minimized_window(expected) is False
+
+
 def test_backend_focus_reverifies_target_before_attach_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

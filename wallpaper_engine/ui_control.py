@@ -86,6 +86,8 @@ KEYEVENTF_UNICODE = 0x0004
 INPUT_KEYBOARD = 1
 FOCUS_RETRY_COUNT = 2
 FOCUS_RETRY_DELAY_SECONDS = 0.04
+RESTORE_RETRY_COUNT = 20
+RESTORE_RETRY_DELAY_SECONDS = 0.05
 
 
 class UIControlError(RuntimeError):
@@ -348,6 +350,23 @@ class Win32Backend:
             )
         )
 
+    def restore_minimized_window(self, expected: EditorWindow) -> bool:
+        current = self._verify_focus_target(expected)
+        hwnd = current.hwnd
+        if not win32gui.IsIconic(hwnd):
+            return False
+        try:
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        except Exception as exc:
+            raise UIControlError(f"failed to restore minimized window: {exc}") from exc
+        for attempt in range(RESTORE_RETRY_COUNT):
+            left, top, right, bottom = win32gui.GetClientRect(hwnd)
+            if not win32gui.IsIconic(hwnd) and right - left > 0 and bottom - top > 0:
+                return True
+            if attempt + 1 < RESTORE_RETRY_COUNT:
+                time.sleep(RESTORE_RETRY_DELAY_SECONDS)
+        raise UIControlError("Wallpaper Engine window did not restore from minimized state")
+
     def focus_window(self, expected: EditorWindow) -> bool:
         current = self._verify_focus_target(expected)
         hwnd = current.hwnd
@@ -355,8 +374,7 @@ class Win32Backend:
             self._verify_focus_target(expected)
             return True
 
-        if win32gui.IsIconic(hwnd):
-            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        self.restore_minimized_window(expected)
 
         direct_ok, direct_error = self._bounded_focus_attempts(hwnd)
         if direct_ok:
@@ -726,6 +744,11 @@ def launch_wallpaper_engine() -> dict[str, Any]:
             details={"reason": str(exc)},
         )
         raise
+
+
+def restore_minimized_window(info: EditorWindow) -> bool:
+    """Restore one verified minimized window before UIA lookup or focusing."""
+    return bool(_BACKEND.restore_minimized_window(info))
 
 
 def focus_editor() -> dict[str, Any]:

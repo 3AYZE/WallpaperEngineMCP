@@ -397,6 +397,25 @@ def _get_role_window(role: str) -> dict[str, Any]:
     return result
 
 
+def _restore_role_window(role: str) -> dict[str, Any]:
+    ui._require_automation("open_active_project_in_editor")
+    info = _select_role_window(role)
+    if info is None:
+        raise EditorWorkflowError(f"verified Wallpaper Engine {role} window not found")
+    current = _reverify_role(info, role, require_foreground=False)
+    try:
+        restored = ui.restore_minimized_window(current)
+        updated = _reverify_role(current, role, require_foreground=False)
+    except ui.UIControlError as exc:
+        raise EditorWorkflowError(
+            f"Wallpaper Engine {role} window could not be restored: {exc}"
+        ) from exc
+    result = updated.public()
+    result["role"] = role
+    result["restored"] = bool(restored)
+    return result
+
+
 def _focus_role(role: str) -> dict[str, Any]:
     ui._require_automation("open_active_project_in_editor")
     last_error: Exception | None = None
@@ -2621,6 +2640,7 @@ def open_active_project_in_editor() -> dict[str, Any]:
                     time.sleep(TRANSITION_DELAY_SECONDS)
             if not browser.get("found"):
                 raise EditorWorkflowError("verified Wallpaper Engine browser-role WPEUI did not appear")
+        _restore_role_window("browser")
         _focus_role("browser")
         target = _wait_for_library_target()
         _click_with_capture("browser", target, action_name="Wallpaper Editor", actions=actions)

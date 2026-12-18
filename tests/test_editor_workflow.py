@@ -702,6 +702,69 @@ def test_public_tool_requires_active_project(monkeypatch: pytest.MonkeyPatch) ->
         workflow.open_active_project_in_editor()
 
 
+def test_open_active_project_restores_browser_before_library_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[object] = []
+    monkeypatch.setattr(workflow.ui, "automation_enabled", lambda: True)
+    monkeypatch.setattr(workflow, "_active_descriptor", lambda: ACTIVE)
+    monkeypatch.setattr(workflow, "_session_snapshot", lambda: None)
+    monkeypatch.setattr(
+        workflow,
+        "_get_role_window",
+        lambda role: {"found": False} if role == "editor" else {"found": True, "role": role},
+    )
+    monkeypatch.setattr(
+        workflow,
+        "_restore_role_window",
+        lambda role: events.append(("restore", role)) or {"role": role, "restored": True},
+    )
+    monkeypatch.setattr(
+        workflow,
+        "_focus_role",
+        lambda role: events.append(("focus", role)) or {"foreground": True, "role": role},
+    )
+
+    def stop_after_lookup():
+        events.append("library_lookup")
+        raise workflow.EditorWorkflowError("stop after library lookup")
+
+    monkeypatch.setattr(workflow, "_wait_for_library_target", stop_after_lookup)
+    with pytest.raises(workflow.EditorWorkflowError, match="stop after library lookup"):
+        workflow.open_active_project_in_editor()
+    assert events == [
+        ("restore", "browser"),
+        ("focus", "browser"),
+        "library_lookup",
+    ]
+
+
+def test_restore_role_window_reports_minimized_browser_restored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Verified:
+        def public(self) -> dict:
+            return {"hwnd": 100, "pid": 200}
+
+    fake_window = Verified()
+    restored: list[object] = []
+
+    def reverify(info: object, role: str, *, require_foreground: bool) -> object:
+        return info
+
+    monkeypatch.setattr(workflow.ui, "_require_automation", lambda tool: None)
+    monkeypatch.setattr(workflow, "_select_role_window", lambda role: fake_window)
+    monkeypatch.setattr(workflow, "_reverify_role", reverify)
+    monkeypatch.setattr(
+        workflow.ui,
+        "restore_minimized_window",
+        lambda info: restored.append(info) or True,
+    )
+    result = workflow._restore_role_window("browser")
+    assert result == {"hwnd": 100, "pid": 200, "role": "browser", "restored": True}
+    assert restored == [fake_window]
+
+
 def test_browser_editor_target_uses_semantic_uia(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         workflow,
