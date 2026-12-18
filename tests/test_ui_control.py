@@ -296,6 +296,26 @@ def test_backend_attach_thread_input_detaches_every_pair_on_failure(
     ]
 
 
+def test_backend_is_owned_by_window_checks_owner_and_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = ui.Win32Backend()
+    monkeypatch.setattr(
+        ui.win32gui,
+        "GetWindow",
+        lambda hwnd, flag: 100 if hwnd == 200 else 0,
+    )
+    monkeypatch.setattr(
+        ui.win32process,
+        "GetWindowThreadProcessId",
+        lambda hwnd: (1, 500 if hwnd in (100, 200) else 600),
+    )
+
+    assert backend.is_owned_by_window(100, 200) is True
+    assert backend.is_owned_by_window(100, 100) is False
+    assert backend.is_owned_by_window(100, 300) is False
+
+
 def test_backend_restore_minimized_window_restores_before_focus(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

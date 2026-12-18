@@ -302,6 +302,21 @@ class Win32Backend:
     def foreground_hwnd(self) -> int:
         return int(win32gui.GetForegroundWindow() or 0)
 
+    def is_owned_by_window(self, owner_hwnd: int, hwnd: int) -> bool:
+        """Return true only for a different window owned by the same process and HWND."""
+        try:
+            owner = int(owner_hwnd or 0)
+            target = int(hwnd or 0)
+            if not owner or not target or target == owner:
+                return False
+            if int(win32gui.GetWindow(target, win32con.GW_OWNER) or 0) != owner:
+                return False
+            _, owner_pid = win32process.GetWindowThreadProcessId(owner)
+            _, target_pid = win32process.GetWindowThreadProcessId(target)
+            return int(owner_pid) == int(target_pid) and int(owner_pid) != 0
+        except Exception:
+            return False
+
     def _verify_focus_target(self, expected: EditorWindow) -> EditorWindow:
         current = self.describe_allowed_window(expected.hwnd)
         if (

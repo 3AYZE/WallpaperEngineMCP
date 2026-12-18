@@ -1396,6 +1396,191 @@ def test_existing_workspace_retries_open_recent_until_path_appears(
     assert workflow._session_snapshot() is not None
 
 
+def test_existing_workspace_uses_semantic_file_action_for_open_recent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    active = {**ACTIVE, "mainFilePath": ACTIVE_MAIN}
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=0)
+    file_button = _element(
+        name="File",
+        control_type="ControlType.Button",
+        left=8,
+        top=30,
+        width=43,
+        height=24,
+        patterns=["ExpandCollapsePattern"],
+        runtime_id=[1, 20],
+    )
+    recent = _element(
+        name=ACTIVE["projectJson"],
+        control_type="ControlType.Button",
+        left=175,
+        top=120,
+        width=680,
+        height=28,
+    )
+    snapshots = iter([_snapshot(file_button), _snapshot(file_button, recent)])
+    uia_calls: list[tuple] = []
+    hovers: list[tuple[str, int, int]] = []
+
+    monkeypatch.setattr(workflow, "_EDITOR_SESSION", None)
+    monkeypatch.setattr(workflow, "_active_descriptor", lambda: active)
+    monkeypatch.setattr(ui, "_BACKEND", backend)
+    monkeypatch.setattr(workflow, "_select_role_window", lambda role: _session_window())
+    monkeypatch.setattr(workflow, "_reverify_role", lambda info, role, require_foreground: info)
+    monkeypatch.setattr(workflow, "_semantic_state", lambda snapshot, active: _workspace_state())
+    monkeypatch.setattr(workflow, "_uia_snapshot_for_window", lambda info, role="editor": next(snapshots))
+    monkeypatch.setattr(workflow, "_capture_verified_window", lambda info, role: {"hwnd": info.hwnd})
+    monkeypatch.setattr(workflow, "_focus_role", lambda role: {"foreground": True, "role": role})
+    monkeypatch.setattr(
+        workflow,
+        "_run_uia_action",
+        lambda info, element, action, **kwargs: uia_calls.append((element["name"], action, kwargs))
+        or {"success": True},
+    )
+    monkeypatch.setattr(
+        workflow,
+        "_click_with_capture",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not click File")),
+    )
+    monkeypatch.setattr(
+        workflow,
+        "_hover_role",
+        lambda role, x, y: hovers.append((role, x, y)) or {"success": True, "x": x, "y": y},
+    )
+    monkeypatch.setattr(workflow, "_dismiss_editor_overlay_with_escape", lambda active, function: None)
+    monkeypatch.setattr(workflow.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(workflow.core, "myprojects_root", lambda: Path(ACTIVE["path"]).parent)
+
+    result = workflow._reattest_open_workspace_from_recent(active)
+
+    assert result["attested"] is True
+    assert uia_calls == [
+        ("File", "ExpandCollapsePattern", {"allow_editor_activation": True}),
+        (
+            "File",
+            "ExpandCollapsePattern",
+            {
+                "value": "collapse",
+                "allow_editor_activation": True,
+                "allow_owned_editor_foreground": True,
+            },
+        ),
+    ]
+    assert hovers == [("editor", 29, 42), ("editor", 51, 130)]
+    assert workflow._session_snapshot() is not None
+
+
+def test_open_active_project_recovers_workspace_reattest_after_focus_denied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    active = {**ACTIVE, "mainFilePath": ACTIVE_MAIN}
+    calls: list[str] = []
+
+    monkeypatch.setattr(workflow.ui, "automation_enabled", lambda: True)
+    monkeypatch.setattr(workflow, "_active_descriptor", lambda: active)
+    monkeypatch.setattr(workflow, "_session_snapshot", lambda: None)
+    monkeypatch.setattr(workflow, "_get_role_window", lambda role: {"found": role == "editor", "role": role})
+    monkeypatch.setattr(
+        workflow,
+        "_focus_role",
+        lambda role: (_ for _ in ()).throw(
+            workflow.EditorWorkflowError(
+                "Wallpaper Engine editor could not retain verified foreground focus after bounded retries"
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        workflow,
+        "_wait_for_editor_state",
+        lambda active, allowed: ({}, {"state": "workspace", "titleVisible": True}),
+    )
+    monkeypatch.setattr(workflow, "inspect_active_editor_session", lambda: {"attested": False})
+
+    def fake_reattest(active_arg):
+        calls.append("reattest")
+        return {"projectJsonEvidence": ACTIVE["projectJson"]}
+
+    monkeypatch.setattr(workflow, "_reattest_open_workspace_from_recent", fake_reattest)
+    monkeypatch.setattr(
+        workflow,
+        "get_active_editor_window",
+        lambda: {
+            "visibleSelectedPath": ACTIVE_MAIN,
+            "viewportVisible": True,
+            "hierarchyVisible": True,
+            "propertiesVisible": True,
+        },
+    )
+
+    result = workflow.open_active_project_in_editor()
+
+    assert calls == ["reattest"]
+    assert result["opened"] is True
+    assert result["reverifiedExistingWorkspace"] is True
+    assert result["projectJsonEvidence"] == ACTIVE["projectJson"]
+
+
+def test_open_active_project_keeps_focus_error_when_editor_not_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(workflow.ui, "automation_enabled", lambda: True)
+    monkeypatch.setattr(workflow, "_active_descriptor", lambda: ACTIVE)
+    monkeypatch.setattr(workflow, "_session_snapshot", lambda: None)
+    monkeypatch.setattr(workflow, "_get_role_window", lambda role: {"found": role == "editor", "role": role})
+    monkeypatch.setattr(
+        workflow,
+        "_focus_role",
+        lambda role: (_ for _ in ()).throw(
+            workflow.EditorWorkflowError(
+                "Wallpaper Engine editor could not retain verified foreground focus after bounded retries"
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        workflow,
+        "_wait_for_editor_state",
+        lambda active, allowed: ({}, {"state": "project_picker"}),
+    )
+    monkeypatch.setattr(
+        workflow,
+        "_reattest_open_workspace_from_recent",
+        lambda active: (_ for _ in ()).throw(AssertionError("must not reattest non-workspace")),
+    )
+
+    with pytest.raises(workflow.EditorWorkflowError, match="foreground focus"):
+        workflow.open_active_project_in_editor()
+
+
+def test_uia_foreground_change_allows_owned_editor_child_only_with_opt_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=202)
+    backend.is_owned_by_window = lambda owner, hwnd: (owner, hwnd) == (101, 202)  # type: ignore[attr-defined]
+    monkeypatch.setattr(ui, "_BACKEND", backend)
+    window = _session_window()
+
+    assert workflow._uia_foreground_change_allowed(101, 202, window) is False
+    assert (
+        workflow._uia_foreground_change_allowed(
+            101,
+            202,
+            window,
+            allow_owned_editor_foreground=True,
+        )
+        is True
+    )
+    assert (
+        workflow._uia_foreground_change_allowed(
+            101,
+            404,
+            window,
+            allow_owned_editor_foreground=True,
+        )
+        is False
+    )
+
+
 def test_existing_workspace_rejects_wrong_open_recent_project(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

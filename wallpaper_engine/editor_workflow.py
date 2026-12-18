@@ -646,7 +646,11 @@ switch ($action) {
     if (-not $target.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
       throw 'ExpandCollapsePattern unavailable'
     }
-    $pattern.Expand()
+    if ($value -eq 'collapse') {
+      $pattern.Collapse()
+    } else {
+      $pattern.Expand()
+    }
   }
   'ValuePattern' {
     if (-not $target.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
@@ -765,10 +769,16 @@ def _uia_foreground_change_allowed(
     window: ui.EditorWindow,
     *,
     allow_editor_activation: bool = False,
+    allow_owned_editor_foreground: bool = False,
 ) -> bool:
     if foreground_after == foreground_before:
         return True
-    return allow_editor_activation and foreground_after == int(window.hwnd)
+    if allow_editor_activation and foreground_after == int(window.hwnd):
+        return True
+    if not allow_owned_editor_foreground or not foreground_after:
+        return False
+    checker = getattr(ui._BACKEND, "is_owned_by_window", None)
+    return bool(callable(checker) and checker(int(window.hwnd), int(foreground_after)))
 
 
 def _run_uia_action(
@@ -779,6 +789,7 @@ def _run_uia_action(
     role: str = "editor",
     value: str = "",
     allow_editor_activation: bool = False,
+    allow_owned_editor_foreground: bool = False,
 ) -> dict[str, Any]:
     """Invoke one semantic UIA pattern without mouse or keys; optional editor activation."""
     if action not in BACKGROUND_UIA_PATTERNS:
@@ -819,6 +830,7 @@ def _run_uia_action(
         foreground_after,
         current,
         allow_editor_activation=allow_editor_activation,
+        allow_owned_editor_foreground=allow_owned_editor_foreground,
     ):
         raise EditorWorkflowError(
             "background UI Automation changed foreground ownership; automation stopped fail-closed"
@@ -1627,8 +1639,14 @@ def _reattest_open_workspace_from_recent(active: dict[str, Any]) -> dict[str, An
 
     recent_snapshot = snapshot
     recent_paths: list[str] = []
+    used_semantic_file_action = False
+    semantic_file_anchor: tuple[int, int] | None = None
     for attempt in range(OPEN_RECENT_OBSERVATION_ATTEMPTS):
         current_snapshot = snapshot if attempt == 0 else recent_snapshot
+        info = _select_role_window("editor")
+        if info is None:
+            raise EditorWorkflowError("verified editor disappeared while reading Open Recent")
+        verified = _reverify_role(info, "editor", require_foreground=False)
         open_recent = _open_recent_target(current_snapshot)
         if open_recent is not None:
             hover_target = open_recent
@@ -1639,16 +1657,54 @@ def _reattest_open_workspace_from_recent(active: dict[str, Any]) -> dict[str, An
                 control_types={"button"},
             )
             hover_target = _closed_file_menu_open_recent_hover_target(current_snapshot)
-            if file_target is None or hover_target is None:
+            if hover_target is None:
                 raise EditorWorkflowError(
                     "File menu is not uniquely available for exact-project re-verification"
                 )
-            _click_with_capture(
-                "editor",
-                file_target,
-                action_name="File menu for project re-verification",
-                actions=[],
+            file_semantic = _unique_semantic_uia_element(
+                current_snapshot,
+                names={"File"},
+                control_types={"button", "hyperlink", "listitem", "menuitem"},
+                require_patterns={
+                    "ExpandCollapsePattern",
+                    "InvokePattern",
+                    "SelectionItemPattern",
+                },
             )
+            file_action = (
+                _preferred_uia_action(
+                    file_semantic,
+                    ("ExpandCollapsePattern", "InvokePattern", "SelectionItemPattern"),
+                )
+                if file_semantic is not None
+                else None
+            )
+            if file_semantic is not None and file_action is not None:
+                # UIA expansion can activate this verified editor when Windows
+                # denies direct foreground focus, without mouse or key input.
+                _run_uia_action(
+                    verified,
+                    file_semantic,
+                    file_action,
+                    allow_editor_activation=True,
+                )
+                used_semantic_file_action = True
+                semantic_file_anchor = file_target or _element_center(
+                    file_semantic,
+                    current_snapshot["window"],
+                )
+                time.sleep(TRANSITION_DELAY_SECONDS)
+            elif file_target is not None:
+                _click_with_capture(
+                    "editor",
+                    file_target,
+                    action_name="File menu for project re-verification",
+                    actions=[],
+                )
+            else:
+                raise EditorWorkflowError(
+                    "File menu is not uniquely available for exact-project re-verification"
+                )
 
         info = _select_role_window("editor")
         if info is None:
@@ -1656,6 +1712,11 @@ def _reattest_open_workspace_from_recent(active: dict[str, Any]) -> dict[str, An
         verified = _reverify_role(info, "editor", require_foreground=False)
         _capture_verified_window(verified, "editor")
         _focus_role("editor")
+        if used_semantic_file_action and semantic_file_anchor is not None:
+            # A UIA-expanded menu can appear under a stationary pointer inside
+            # Open Recent. Leave the row, then enter it so Chromium opens the submenu.
+            _hover_role("editor", semantic_file_anchor[0], semantic_file_anchor[1])
+            time.sleep(0.10)
         _hover_role("editor", hover_target[0], hover_target[1])
         time.sleep(TRANSITION_DELAY_SECONDS)
         info = _select_role_window("editor")
@@ -1700,6 +1761,26 @@ def _reattest_open_workspace_from_recent(active: dict[str, Any]) -> dict[str, An
 
     matched_main = _active_main_file_path(active)
     attestation = _record_editor_session(active, matched_main)
+    if used_semantic_file_action:
+        info = _select_role_window("editor")
+        if info is not None:
+            verified = _reverify_role(info, "editor", require_foreground=False)
+            file_semantic = _unique_semantic_uia_element(
+                recent_snapshot,
+                names={"File"},
+                control_types={"button", "hyperlink", "listitem", "menuitem"},
+                require_patterns={"ExpandCollapsePattern"},
+            )
+            if file_semantic is not None:
+                _run_uia_action(
+                    verified,
+                    file_semantic,
+                    "ExpandCollapsePattern",
+                    value="collapse",
+                    allow_editor_activation=True,
+                    allow_owned_editor_foreground=True,
+                )
+                time.sleep(TRANSITION_DELAY_SECONDS)
     _dismiss_editor_overlay_with_escape(active, function="ensure_project_editor")
     return {
         "attested": True,
@@ -3128,7 +3209,8 @@ def open_active_project_in_editor() -> dict[str, Any]:
 
     actions: list[dict[str, Any]] = []
     editor = _get_role_window("editor")
-    if not editor.get("found"):
+    editor_was_open = bool(editor.get("found"))
+    if not editor_was_open:
         browser = _get_role_window("browser")
         if not browser.get("found"):
             launched = ui.launch_wallpaper_engine()
@@ -3149,7 +3231,13 @@ def open_active_project_in_editor() -> dict[str, Any]:
         _click_with_capture("browser", target, action_name="Wallpaper Editor", actions=actions)
         _wait_for_editor_window()
 
-    _focus_role("editor")
+    focus_error: EditorWorkflowError | None = None
+    try:
+        _focus_role("editor")
+    except EditorWorkflowError as exc:
+        if not editor_was_open or not _is_foreground_acquisition_failure(exc):
+            raise
+        focus_error = exc
     _, state = _wait_for_editor_state(active, {"welcome", "project_picker", "workspace"})
     if state["state"] == "workspace":
         attested = inspect_active_editor_session()
@@ -3198,6 +3286,8 @@ def open_active_project_in_editor() -> dict[str, Any]:
             "saved": False,
             "sceneModified": False,
         }
+    if focus_error is not None:
+        raise focus_error
     if state["state"] == "welcome":
         view_all = state.get("viewAll")
         if not isinstance(view_all, tuple):
