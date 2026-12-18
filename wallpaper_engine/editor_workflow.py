@@ -765,6 +765,7 @@ def _run_uia_action(
     *,
     role: str = "editor",
     value: str = "",
+    allow_editor_activation: bool = False,
 ) -> dict[str, Any]:
     """Invoke one semantic UIA pattern without mouse, keys, or foreground activation."""
     if action not in BACKGROUND_UIA_PATTERNS:
@@ -800,7 +801,9 @@ def _run_uia_action(
         raise EditorWorkflowError(f"background UI Automation action failed: {detail[:500]}")
 
     foreground_after = int(ui._BACKEND.foreground_hwnd() or 0)
-    if foreground_after != foreground_before:
+    if foreground_after != foreground_before and not (
+        allow_editor_activation and foreground_after == int(current.hwnd)
+    ):
         raise EditorWorkflowError(
             "background UI Automation changed foreground ownership; automation stopped fail-closed"
         )
@@ -817,7 +820,10 @@ def _run_uia_action(
             "pid": int(verified.pid),
             "foregroundBefore": foreground_before,
             "foregroundAfter": foreground_after,
-            "foregroundChanged": False,
+            "foregroundChanged": foreground_after != foreground_before,
+            "editorActivated": (
+                foreground_after == int(current.hwnd) and foreground_after != foreground_before
+            ),
             "physicalMouseUsed": False,
             "globalKeyboardUsed": False,
         }
@@ -882,6 +888,244 @@ def _unique_semantic_uia_element(
     return matches[0] if matches else None
 
 
+EDITOR_ACTION_CONTROL_TYPES = frozenset(
+    {
+        "button",
+        "hyperlink",
+        "menuitem",
+        "listitem",
+        "edit",
+        "combobox",
+        "checkbox",
+        "radiobutton",
+        "tabitem",
+        "treeitem",
+        "spinner",
+    }
+)
+EDITOR_ACTION_TOP_MENUS = frozenset({"file", "edit", "view", "workshop", "help"})
+EDITOR_ACTION_CONFIRM_LABELS = frozenset(
+    {
+        "new",
+        "open",
+        "open recent",
+        "quit",
+        "delete",
+        "apply wallpaper",
+        "render video",
+        "clean project",
+        "clean local storage",
+        "delete workshop uploads",
+        "share assets on workshop",
+        "share wallpaper on workshop",
+        "open in explorer",
+        "browse assets on workshop",
+        "show in workshop",
+        "workshop rules",
+        "copy workshop url",
+    }
+)
+
+
+def _editor_control_label(raw: Any) -> str:
+    text = str(raw or "")
+    chars: list[str] = []
+    for char in text:
+        code = ord(char)
+        if 0xE000 <= code <= 0xF8FF or code in (0x200B, 0x200D, 0xFE0F):
+            continue
+        chars.append(char)
+    return re.sub(r"\s+", " ", "".join(chars)).strip()
+
+
+def _editor_action_slug(label: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", label.casefold()).strip("-")
+    return slug or "item"
+
+
+def _editor_element_enabled(element: dict[str, Any]) -> bool:
+    if not element.get("enabled", True):
+        return False
+    class_name = str(element.get("className") or "").casefold()
+    return re.search(r"(^|\s)disabled(\s|$)", class_name) is None
+
+
+def _editor_action_risk(label: str, kind: str) -> tuple[str, bool]:
+    lowered = label.casefold()
+    if any(
+        token in lowered
+        for token in ("quit", "delete", "clean", "apply wallpaper")
+    ):
+        return "destructive", True
+    if kind.casefold() == "menu.help" or any(
+        token in lowered
+        for token in (
+            "open in explorer",
+            "browse assets on workshop",
+            "show in workshop",
+            "workshop rules",
+            "copy workshop url",
+            "share ",
+            "documentation",
+        )
+    ):
+        return "external", True
+    if lowered in EDITOR_ACTION_CONFIRM_LABELS:
+        return "standard", True
+    if kind == "menu":
+        return "read", False
+    return "standard", False
+
+
+def _build_editor_action_catalog(
+    snapshot: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Build a stable catalog of semantic actions exposed by the current editor UI."""
+    entries: list[tuple[str, str, dict[str, Any]]] = []
+    current_menu: str | None = None
+    raw_elements = [
+        element
+        for element in snapshot.get("elements", [])
+        if isinstance(element, dict) and not element.get("offscreen", False)
+    ]
+    consumed: set[int] = set()
+
+    for index, element in enumerate(raw_elements):
+        if index in consumed:
+            continue
+        label = _editor_control_label(element.get("name"))
+        if not label:
+            continue
+        control_type = _control_type(element)
+        class_name = str(element.get("className") or "").casefold()
+        ancestor_classes = [
+            str(value).casefold()
+            for value in (element.get("ancestorClasses") or [])
+            if str(value).strip()
+        ]
+        raw_name = str(element.get("name") or "")
+        nested_indicator = "\ue250" in raw_name or "\ue013" in raw_name
+        if (
+            nested_indicator
+            and any("dropdown-menu" in value for value in ancestor_classes)
+            and not (_uia_patterns(element) & set(BACKGROUND_UIA_PATTERNS))
+        ):
+            for lookahead in range(index + 1, min(index + 4, len(raw_elements))):
+                if lookahead in consumed:
+                    continue
+                candidate = raw_elements[lookahead]
+                candidate_class = str(candidate.get("className") or "").casefold()
+                next_label = ""
+                if lookahead + 1 < len(raw_elements):
+                    next_label = _editor_control_label(
+                        raw_elements[lookahead + 1].get("name")
+                    ).casefold()
+                if (
+                    "filemenunestedindicator" in candidate_class
+                    and (_uia_patterns(candidate) & set(BACKGROUND_UIA_PATTERNS))
+                    and next_label == label.casefold()
+                ):
+                    if current_menu is not None:
+                        entries.append((f"menu.{current_menu}", label, candidate))
+                        consumed.add(lookahead)
+                    break
+        is_top_menu = (
+            control_type == "button"
+            and "dropdown-toggle" in class_name
+            and (
+                any("filemenu" in value for value in ancestor_classes)
+                or label.casefold() in EDITOR_ACTION_TOP_MENUS
+            )
+        )
+        if is_top_menu:
+            current_menu = label
+            entries.append(("menu", label, element))
+            continue
+        if any("dropdown-menu" in value for value in ancestor_classes):
+            if current_menu is not None and control_type in EDITOR_ACTION_CONTROL_TYPES:
+                entries.append((f"menu.{current_menu}", label, element))
+            continue
+        if (
+            control_type in EDITOR_ACTION_CONTROL_TYPES
+            and "titlebarbtn" not in class_name
+            and (_uia_patterns(element) & set(BACKGROUND_UIA_PATTERNS))
+        ):
+            entries.append(("control", label, element))
+
+    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    order: list[tuple[str, str, str]] = []
+    for scope, label, element in entries:
+        key = (scope, label, "" if scope == "control" else scope)
+        if key not in grouped:
+            grouped[key] = []
+            order.append(key)
+        grouped[key].append(element)
+
+    actions: list[dict[str, Any]] = []
+    by_id: dict[str, dict[str, Any]] = {}
+    used_ids: set[str] = set()
+
+    def make_id(scope: str, label: str, occurrence: int) -> str:
+        slug = _editor_action_slug(label)
+        if scope == "control":
+            base = f"control.{slug}"
+        elif scope == "menu":
+            base = f"menu.{slug}"
+        else:
+            base = f"{scope.casefold()}.{slug}"
+        if occurrence > 1:
+            base = f"{base}-{occurrence}"
+        candidate = base
+        counter = occurrence
+        while candidate in used_ids:
+            counter += 1
+            candidate = f"{base}-{counter}"
+        used_ids.add(candidate)
+        return candidate
+
+    for key in order:
+        scope, label, menu = key
+        candidates = grouped[key]
+        actionable = [
+            element
+            for element in candidates
+            if _editor_element_enabled(element)
+            and (_uia_patterns(element) & set(BACKGROUND_UIA_PATTERNS))
+        ]
+        selected = actionable or candidates[:1]
+        for occurrence, element in enumerate(selected, start=1):
+            patterns = sorted(_uia_patterns(element))
+            enabled = _editor_element_enabled(element)
+            invokable = enabled and bool(patterns)
+            preferred = _preferred_uia_action(element) if invokable else None
+            if preferred is None and invokable and "ValuePattern" in patterns:
+                preferred = "ValuePattern"
+            risk, confirmation_required = _editor_action_risk(label, scope)
+            action_id = make_id(scope, label, occurrence)
+            kind = "menu" if scope == "menu" else ("menuItem" if scope.startswith("menu.") else "control")
+            menu_label = None
+            if scope.startswith("menu."):
+                menu_label = scope.split(".", 1)[1]
+            action = {
+                "id": action_id,
+                "label": label,
+                "kind": kind,
+                "menu": menu_label,
+                "controlType": str(element.get("controlType") or ""),
+                "className": str(element.get("className") or ""),
+                "enabled": enabled,
+                "invokable": invokable,
+                "patterns": patterns,
+                "preferredPattern": preferred,
+                "acceptsValue": "ValuePattern" in patterns,
+                "risk": risk,
+                "confirmationRequired": confirmation_required,
+            }
+            actions.append(action)
+            by_id[action_id] = element
+    return actions, by_id
+
+
 def _compact_accessibility_element(element: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": str(element.get("name") or ""),
@@ -932,10 +1176,13 @@ def inspect_editor_accessibility() -> dict[str, Any]:
         for element in visible
         if str(element.get("name") or "").strip() or _uia_patterns(element)
     ]
+    editor_actions, _ = _build_editor_action_catalog(snapshot)
     return {
         "success": True,
         "project": active["name"],
         "mainFilePath": expected_main,
+        "actions": editor_actions,
+        "actionCount": len(editor_actions),
         "session": {
             "hwnd": int(session["hwnd"]),
             "pid": int(session["pid"]),
@@ -984,8 +1231,11 @@ def get_background_editor_capabilities() -> dict[str, Any]:
                 "createPointLight": False,
                 "save": False,
             },
+            "actionCount": 0,
+            "actions": [],
         }
     controls = report["controls"]
+    actions = report.get("actions", [])
     add_asset = controls["addAsset"]
     save = controls["save"]
     file_menu = controls["fileMenu"]
@@ -1010,9 +1260,181 @@ def get_background_editor_capabilities() -> dict[str, Any]:
             "openFileMenu": actionable(file_menu),
             "createPointLight": actionable(add_asset),
             "save": actionable(save) or actionable(file_menu),
+            "invokeSemanticAction": True,
+            "setSemanticValue": any(item.get("acceptsValue") for item in actions),
         },
+        "actionCount": len(actions),
+        "invokableActionCount": sum(1 for item in actions if item.get("invokable")),
+        "actions": actions,
         "patternCounts": report["patternCounts"],
         "controls": controls,
+    }
+
+
+def get_editor_action_catalog() -> dict[str, Any]:
+    """List every semantic editor action exposed by the attested editor."""
+    active, session, verified, state = _require_attested_editor_context(
+        function="get_editor_action_catalog",
+        require_foreground=False,
+    )
+    if state.get("state") != "workspace":
+        raise EditorWorkflowError("active editor is not in the verified workspace state")
+    snapshot = _uia_snapshot_for_window(verified, "editor")
+    actions, _ = _build_editor_action_catalog(snapshot)
+    version = next(
+        (
+            str(element.get("name") or "").strip()
+            for element in _visible_elements(snapshot)
+            if re.fullmatch(r"\d+\.\d+\.\d+", str(element.get("name") or "").strip())
+        ),
+        None,
+    )
+    return {
+        "success": True,
+        "readOnly": True,
+        "project": active["name"],
+        "mainFilePath": _active_main_file_path(active),
+        "editorVersion": version,
+        "session": {
+            "hwnd": int(session["hwnd"]),
+            "pid": int(session["pid"]),
+            "verifiedAt": session["verifiedAt"],
+        },
+        "actionCount": len(actions),
+        "actions": actions,
+        "background": True,
+        "automaticForegroundFallback": False,
+        "physicalMouseUsed": False,
+        "globalKeyboardUsed": False,
+    }
+
+
+def invoke_editor_action(
+    action_id: str,
+    value: str | None = None,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Invoke one discovered editor action through bounded semantic UI Automation."""
+    tool = "invoke_editor_action"
+    if not isinstance(action_id, str) or not action_id.strip():
+        raise ValueError("action_id must be non-empty")
+    action_id = action_id.strip()
+    if value is not None:
+        if not isinstance(value, str):
+            raise ValueError("value must be a string or null")
+        if len(value) > 4096 or "\x00" in value:
+            raise ValueError("value exceeds the bounded editor input length")
+    if not isinstance(confirm, bool):
+        raise ValueError("confirm must be a boolean")
+
+    active, session, verified, state = _require_attested_editor_context(
+        function=tool,
+        require_foreground=False,
+    )
+    if state.get("state") != "workspace":
+        raise EditorWorkflowError("active editor is not in the verified workspace state")
+    expected_main = _active_main_file_path(active)
+    snapshot = _uia_snapshot_for_window(verified, "editor")
+    actions, elements = _build_editor_action_catalog(snapshot)
+    action = next((item for item in actions if item["id"] == action_id), None)
+    element = elements.get(action_id)
+    if action is None or element is None:
+        raise EditorWorkflowError(
+            f"editor action '{action_id}' is not available in the current editor UI; call get_editor_action_catalog"
+        )
+    if not action.get("enabled"):
+        raise EditorWorkflowError(f"editor action '{action_id}' is disabled in the current editor UI")
+    if not action.get("invokable"):
+        raise EditorWorkflowError(
+            f"editor action '{action_id}' exposes no supported semantic UI Automation action"
+        )
+    if action.get("confirmationRequired") and not confirm:
+        return {
+            "success": False,
+            "status": "confirmation_required",
+            "project": active["name"],
+            "action": action,
+            "reason": "this editor action can discard, delete, open external content, or change the desktop; pass confirm=true to allow it",
+            "confirmationRequired": True,
+            "background": True,
+            "automaticForegroundFallback": False,
+            "physicalMouseUsed": False,
+            "globalKeyboardUsed": False,
+        }
+    if value is not None and "ValuePattern" not in _uia_patterns(element):
+        raise EditorWorkflowError(
+            f"editor action '{action_id}' does not expose a supported ValuePattern"
+        )
+    pattern = "ValuePattern" if value is not None else _preferred_uia_action(element)
+    if pattern is None and "ValuePattern" in _uia_patterns(element):
+        pattern = "ValuePattern"
+    if pattern is None:
+        raise EditorWorkflowError(
+            f"editor action '{action_id}' exposes no supported semantic UI Automation action"
+        )
+
+    _, latest_session, verified, _ = _require_attested_editor_context(
+        function=tool,
+        require_foreground=False,
+    )
+    if not _same_attested_session(latest_session, session):
+        raise EditorWorkflowError("editor session changed before editor action")
+    if _normalize_path(_active_main_file_path(active)) != _normalize_path(expected_main):
+        raise EditorWorkflowError("active project main file changed before editor action")
+    fresh_snapshot = _uia_snapshot_for_window(verified, "editor")
+    _, fresh_elements = _build_editor_action_catalog(fresh_snapshot)
+    fresh_element = fresh_elements.get(action_id)
+    if fresh_element is None or _uia_selector(fresh_element) != _uia_selector(element):
+        raise EditorWorkflowError("editor action target changed before invocation")
+    if value is not None and "ValuePattern" not in _uia_patterns(fresh_element):
+        raise EditorWorkflowError(
+            f"editor action '{action_id}' does not expose a supported ValuePattern"
+        )
+    result = _run_uia_action(
+        verified,
+        fresh_element,
+        pattern,
+        value=str(value or ""),
+        allow_editor_activation=True,
+    )
+    time.sleep(TRANSITION_DELAY_SECONDS)
+    ui._append_action_log(
+        tool=tool,
+        title=verified.title,
+        success=True,
+        verification="attested_editor_semantic_action",
+        details={
+            "module": "wallpaper_engine.editor_workflow",
+            "function": tool,
+            "object": active["name"],
+            "state": "workspace",
+            "failedCondition": None,
+            "finalDecision": "invoked_semantic_editor_action",
+            "failReason": None,
+            "checkNext": "call get_editor_action_catalog or get_workspace to verify the new state",
+            "actionId": action_id,
+            "actionLabel": action["label"],
+            "pattern": pattern,
+            "confirmationUsed": bool(confirm),
+            "editorHwnd": int(verified.hwnd),
+            "editorPid": int(verified.pid),
+            "inputBackend": "windows_uia",
+        },
+    )
+    return {
+        "success": True,
+        "project": active["name"],
+        "mainFilePath": expected_main,
+        "action": action,
+        "pattern": pattern,
+        "valueApplied": value is not None,
+        "confirmationUsed": bool(confirm),
+        "uiResult": result,
+        "background": True,
+        "automaticForegroundFallback": False,
+        "physicalMouseUsed": False,
+        "globalKeyboardUsed": False,
+        "foregroundChanged": bool(result.get("foregroundChanged")),
     }
 
 

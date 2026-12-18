@@ -647,6 +647,8 @@ def get_operation_capabilities() -> dict[str, Any]:
             "compatibilityToolsRetained": True,
             "backgroundAccessibility": {
                 "inspect": "supported_for_attested_editor",
+                "actionCatalog": "supported_for_attested_editor",
+                "invokeAction": "conditional_on_unique_semantic_uia_controls",
                 "createPointLight": "conditional_on_unique_semantic_uia_controls",
                 "save": "conditional_on_unique_semantic_uia_controls",
                 "foregroundActivation": False,
@@ -3148,6 +3150,20 @@ def inspect_editor_accessibility() -> dict[str, Any]:
 def get_background_editor_capabilities() -> dict[str, Any]:
     """Report live no-focus/no-physical-input editor capabilities."""
     return editor_workflow.get_background_editor_capabilities()
+
+
+def get_editor_action_catalog() -> dict[str, Any]:
+    """List semantic editor actions exposed by the attested editor."""
+    return editor_workflow.get_editor_action_catalog()
+
+
+def invoke_editor_action(
+    action_id: str,
+    value: str | None = None,
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Invoke one discovered editor action through bounded semantic UI Automation."""
+    return editor_workflow.invoke_editor_action(action_id, value=value, confirm=confirm)
 
 
 def get_editor_bridge_capabilities() -> dict[str, Any]:

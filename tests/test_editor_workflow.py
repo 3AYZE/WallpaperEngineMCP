@@ -1468,7 +1468,7 @@ def _install_semantic_action_recorder(
 ) -> list[tuple[str, str]]:
     actions: list[tuple[str, str]] = []
 
-    def run_action(info, element, action, *, role="editor", value=""):
+    def run_action(info, element, action, *, role="editor", value="", **kwargs):
         actions.append((str(element.get("name") or ""), action))
         return {
             "success": True,
@@ -1706,6 +1706,286 @@ def test_run_uia_action_fails_closed_if_foreground_changes(
     assert backend.hotkeys == []
 
 
+def _editor_action_snapshot() -> dict:
+    return _snapshot(
+        _element(
+            name="File",
+            class_name="btn btn-default dropdown-toggle",
+            control_type="ControlType.Button",
+            patterns=["ExpandCollapsePattern"],
+            runtime_id=[4, 40],
+            ancestor_classes=["btn-group", "filemenu"],
+        ),
+        _element(
+            name="\ue022 New",
+            class_name="btn",
+            control_type="ControlType.Button",
+            patterns=["InvokePattern"],
+            runtime_id=[4, 41],
+            ancestor_classes=["btn", "dropdown-menu", "btn-group", "filemenu"],
+        ),
+        _element(
+            name="\uf1b6 Show in Workshop",
+            class_name="btn disabled",
+            control_type="ControlType.Button",
+            patterns=["InvokePattern"],
+            runtime_id=[4, 42],
+            ancestor_classes=["btn disabled", "dropdown-menu", "btn-group", "filemenu"],
+        ),
+        _element(
+            name="Open Recent\ue250",
+            control_type="ControlType.ListItem",
+            runtime_id=[4, 46],
+            ancestor_classes=["dropdown-menu", "btn-group", "filemenu"],
+        ),
+        _element(
+            name="",
+            class_name="btn filemenuNestedIndicatorElement",
+            control_type="ControlType.Group",
+            patterns=["InvokePattern"],
+            runtime_id=[4, 47],
+            ancestor_classes=["btn filemenuNestedIndicatorElement", "dropdown-menu", "btn-group"],
+        ),
+        _element(
+            name="Open Recent",
+            control_type="ControlType.Text",
+            runtime_id=[4, 48],
+            ancestor_classes=["item", "btn filemenuNestedIndicatorElement", "dropdown-menu"],
+        ),
+        _element(
+            name="\uf011 Quit",
+            class_name="btn",
+            control_type="ControlType.Button",
+            patterns=["InvokePattern"],
+            runtime_id=[4, 43],
+            ancestor_classes=["btn", "dropdown-menu", "btn-group", "filemenu"],
+        ),
+        _element(
+            name="View",
+            class_name="btn btn-default dropdown-toggle",
+            control_type="ControlType.Button",
+            patterns=["ExpandCollapsePattern"],
+            runtime_id=[4, 44],
+            ancestor_classes=["btn-group", "filemenu"],
+        ),
+        _element(
+            name="\uf2f1Restart Preview",
+            control_type="ControlType.ListItem",
+            runtime_id=[4, 49],
+            ancestor_classes=["dropdown-menu", "btn-group", "filemenu"],
+        ),
+        _element(
+            name="\uf2f1 Restart Preview",
+            class_name="btn",
+            control_type="ControlType.Button",
+            patterns=["InvokePattern"],
+            runtime_id=[4, 45],
+            ancestor_classes=["btn", "dropdown-menu", "btn-group", "filemenu"],
+        ),
+        _element(
+            name="Preview Aspect Ratio\ue250\ue013",
+            control_type="ControlType.ListItem",
+            runtime_id=[4, 52],
+            ancestor_classes=["dropdown-menu", "btn-group", "filemenu"],
+        ),
+        _element(
+            name="",
+            class_name="btn filemenuNestedIndicatorElement",
+            control_type="ControlType.Group",
+            patterns=["InvokePattern"],
+            runtime_id=[4, 53],
+            ancestor_classes=["btn filemenuNestedIndicatorElement", "dropdown-menu", "btn-group"],
+        ),
+        _element(
+            name="Preview Aspect Ratio",
+            control_type="ControlType.Text",
+            runtime_id=[4, 54],
+            ancestor_classes=["item", "btn filemenuNestedIndicatorElement", "dropdown-menu"],
+        ),
+        _element(
+            name="+ Add Asset",
+            class_name="btn",
+            control_type="ControlType.Hyperlink",
+            patterns=["InvokePattern"],
+            runtime_id=[5, 50],
+        ),
+        _element(
+            name="\ue022 index.html",
+            class_name="btn activeBackHighlight editorTreeViewSceneGraphBtn",
+            control_type="ControlType.Hyperlink",
+            patterns=["InvokePattern", "ValuePattern"],
+            runtime_id=[6, 60],
+        ),
+    )
+
+
+def test_editor_action_catalog_discovers_menus_direct_controls_and_risk() -> None:
+    actions, elements = workflow._build_editor_action_catalog(_editor_action_snapshot())
+    by_id = {item["id"]: item for item in actions}
+    assert set(by_id) == {
+        "menu.file",
+        "menu.file.new",
+        "menu.file.show-in-workshop",
+        "menu.file.open-recent",
+        "menu.file.quit",
+        "menu.view",
+        "menu.view.restart-preview",
+        "menu.view.preview-aspect-ratio",
+        "control.add-asset",
+        "control.index-html",
+    }
+    assert by_id["menu.file.new"]["label"] == "New"
+    assert by_id["menu.file.new"]["confirmationRequired"] is True
+    assert by_id["menu.file.quit"]["risk"] == "destructive"
+    assert by_id["menu.file.show-in-workshop"]["enabled"] is False
+    assert by_id["menu.file.show-in-workshop"]["invokable"] is False
+    assert by_id["menu.file.open-recent"]["invokable"] is True
+    assert by_id["menu.file.open-recent"]["preferredPattern"] == "InvokePattern"
+    assert by_id["menu.file.new"]["menu"] == "File"
+    assert by_id["menu.view.restart-preview"]["preferredPattern"] == "InvokePattern"
+    assert by_id["menu.view.restart-preview"]["controlType"] == "ControlType.Button"
+    assert by_id["menu.view.preview-aspect-ratio"]["controlType"] == "ControlType.Group"
+    assert elements["menu.view.restart-preview"]["runtimeId"] == [4, 45]
+    assert elements["menu.view.preview-aspect-ratio"]["runtimeId"] == [4, 53]
+    assert by_id["control.index-html"]["acceptsValue"] is True
+    assert set(elements) == set(by_id)
+
+
+def test_invoke_editor_action_runs_semantic_uia_without_foreground_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=101)
+    snapshot = _editor_action_snapshot()
+    _install_high_level_mutation_context(monkeypatch, backend, [snapshot, snapshot])
+    actions = _install_semantic_action_recorder(monkeypatch)
+    result = workflow.invoke_editor_action("menu.view.restart-preview")
+    assert result["success"] is True
+    assert result["pattern"] == "InvokePattern"
+    assert actions == [("\uf2f1 Restart Preview", "InvokePattern")]
+    assert result["physicalMouseUsed"] is False
+    assert result["globalKeyboardUsed"] is False
+    assert backend.clicks == []
+    assert backend.moves == []
+    assert backend.keys == []
+    assert backend.hotkeys == []
+
+
+def test_invoke_editor_action_requires_confirmation_for_destructive_action(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=101)
+    snapshot = _editor_action_snapshot()
+    _install_high_level_mutation_context(monkeypatch, backend, [snapshot])
+    actions = _install_semantic_action_recorder(monkeypatch)
+    result = workflow.invoke_editor_action("menu.file.quit")
+    assert result["success"] is False
+    assert result["status"] == "confirmation_required"
+    assert actions == []
+    assert backend.clicks == []
+    assert backend.keys == []
+
+
+def test_invoke_editor_action_rejects_disabled_action_without_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=101)
+    snapshot = _editor_action_snapshot()
+    _install_high_level_mutation_context(monkeypatch, backend, [snapshot])
+    actions = _install_semantic_action_recorder(monkeypatch)
+    with pytest.raises(workflow.EditorWorkflowError, match="disabled"):
+        workflow.invoke_editor_action("menu.file.show-in-workshop", confirm=True)
+    assert actions == []
+    assert backend.clicks == []
+    assert backend.keys == []
+
+
+def test_invoke_editor_action_uses_value_pattern_for_editor_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=101)
+    snapshot = _snapshot(
+        _element(
+            name="Search",
+            control_type="ControlType.Edit",
+            patterns=["ValuePattern"],
+            runtime_id=[7, 70],
+        )
+    )
+    _install_high_level_mutation_context(monkeypatch, backend, [snapshot, snapshot])
+    actions = _install_semantic_action_recorder(monkeypatch)
+    result = workflow.invoke_editor_action("control.search", value="project")
+    assert result["success"] is True
+    assert result["pattern"] == "ValuePattern"
+    assert result["valueApplied"] is True
+    assert actions == [("Search", "ValuePattern")]
+    assert backend.keys == []
+
+
+def test_run_uia_action_allows_only_attested_editor_activation_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=777)
+    monkeypatch.setattr(ui, "_BACKEND", backend)
+    monkeypatch.setattr(workflow, "_reverify_role", lambda info, role, require_foreground: info)
+    monkeypatch.setattr(workflow, "_verify_uia_element_process", lambda element, window: None)
+    values = iter([777, 101])
+    monkeypatch.setattr(backend, "foreground_hwnd", lambda: next(values))
+
+    class Completed:
+        returncode = 0
+        stdout = '{"success":true,"action":"InvokePattern","name":"Restart Preview"}'
+        stderr = ""
+
+    monkeypatch.setattr(workflow.subprocess, "run", lambda *args, **kwargs: Completed())
+    element = _element(
+        name="Restart Preview",
+        control_type="ControlType.Button",
+        patterns=["InvokePattern"],
+        runtime_id=[5, 51],
+    )
+    result = workflow._run_uia_action(
+        _session_window(),
+        element,
+        "InvokePattern",
+        allow_editor_activation=True,
+    )
+    assert result["foregroundChanged"] is True
+    assert result["editorActivated"] is True
+    assert backend.clicks == []
+    assert backend.keys == []
+
+
+def test_run_uia_action_rejects_unrelated_foreground_change_even_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = SessionBackend({101: _session_window()}, foreground_hwnd=777)
+    monkeypatch.setattr(ui, "_BACKEND", backend)
+    monkeypatch.setattr(workflow, "_reverify_role", lambda info, role, require_foreground: info)
+    monkeypatch.setattr(workflow, "_verify_uia_element_process", lambda element, window: None)
+    values = iter([777, 888])
+    monkeypatch.setattr(backend, "foreground_hwnd", lambda: next(values))
+
+    class Completed:
+        returncode = 0
+        stdout = '{"success":true,"action":"InvokePattern","name":"Restart Preview"}'
+        stderr = ""
+
+    monkeypatch.setattr(workflow.subprocess, "run", lambda *args, **kwargs: Completed())
+    element = _element(
+        name="Restart Preview",
+        control_type="ControlType.Button",
+        patterns=["InvokePattern"],
+        runtime_id=[5, 51],
+    )
+    with pytest.raises(workflow.EditorWorkflowError, match="changed foreground ownership"):
+        workflow._run_uia_action(
+            _session_window(),
+            element,
+            "InvokePattern",
+            allow_editor_activation=True,
+        )
+
+
 def test_inspect_editor_accessibility_is_read_only_and_reports_patterns(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1725,6 +2005,8 @@ def test_inspect_editor_accessibility_is_read_only_and_reports_patterns(
     assert result["success"] is True
     assert result["patternCounts"]["InvokePattern"] == 1
     assert len(result["controls"]["addAsset"]) == 1
+    assert result["actionCount"] == 1
+    assert result["actions"][0]["id"] == "control.add-asset"
     assert result["foregroundChanged"] is False
     assert result["physicalMouseUsed"] is False
     assert result["globalKeyboardUsed"] is False

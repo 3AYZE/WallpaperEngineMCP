@@ -53,6 +53,7 @@ from wallpaper_engine import (
     get_active_project as core_get_active_project,
     get_active_editor_window as core_get_active_editor_window,
     get_background_editor_capabilities as app_get_background_editor_capabilities,
+    get_editor_action_catalog as app_get_editor_action_catalog,
     get_editor_bridge_capabilities as app_get_editor_bridge_capabilities,
     get_scenescript_reference as core_get_scenescript_reference,
     get_operation_capabilities as app_get_operation_capabilities,
@@ -65,6 +66,7 @@ from wallpaper_engine import (
     inspect_active_project as core_inspect_active_project,
     inspect_active_editor_session as core_inspect_active_editor_session,
     inspect_editor_accessibility as app_inspect_editor_accessibility,
+    invoke_editor_action as app_invoke_editor_action,
     inspect_camera as core_inspect_camera,
     inspect_object as core_inspect_object,
     inspect_scene_object as app_inspect_scene_object,
@@ -463,6 +465,22 @@ def inspect_editor_accessibility() -> dict:
 def get_background_editor_capabilities() -> dict:
     """Report live no-focus/no-physical-input editor capabilities."""
     return app_get_background_editor_capabilities()
+
+
+@mcp.tool()
+def get_editor_action_catalog() -> dict:
+    """List semantic editor actions exposed by the attested Wallpaper Engine editor."""
+    return app_get_editor_action_catalog()
+
+
+@mcp.tool()
+def invoke_editor_action(
+    action_id: str,
+    value: str | None = None,
+    confirm: bool = False,
+) -> dict:
+    """Invoke one discovered editor action through bounded semantic UI Automation."""
+    return app_invoke_editor_action(action_id, value=value, confirm=confirm)
 
 
 @mcp.tool()

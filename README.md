@@ -15,7 +15,7 @@ local paths, backups, cache, logs, or state files; they are ignored by git.
 
 ## Current integration and editing guarantees
 
-The current source reports version **1.4.0** with **84 tools**. Use
+The current source reports version **1.4.0** with **86 tools**. Use
 `get_server_info()` to check the live PID, registry fingerprint, background mode,
 and `sourceStatus.changedSinceStartup` before relying on a connector. A process
 that reports source drift is still using its imported Python code; a successful
@@ -155,13 +155,23 @@ certify live Wallpaper Engine playback, native Scene rendering, or GPU timing.
 ## Background editor accessibility
 
 Editor-only discovery now has a semantic Windows UI Automation backend. The high-level
-editor mutation path does not focus Wallpaper Engine, move the physical mouse, or send
-global keyboard input.
+editor mutation path does not move the physical mouse or send global keyboard input.
+On 2.9.50, UI Automation menu actions can bring the verified editor window to the
+foreground; `invoke_editor_action` permits this only for the same attested editor and
+reports `foregroundChanged` and `editorActivated`.
 
 - `inspect_editor_accessibility` inspects only the exact attested active-project editor
   HWND and reports exposed names, control types, runtime IDs, process IDs, ancestor
   context, and supported `InvokePattern`, `SelectionItemPattern`,
   `ExpandCollapsePattern`, and `ValuePattern` capabilities.
+- `get_editor_action_catalog` discovers all semantic actions exposed by the current
+  editor UI, including File/Edit/View/Workshop/Help menu items and dialog controls.
+  Each action has a stable ID, enabled state, supported patterns, and risk metadata.
+- `invoke_editor_action(action_id, value=null, confirm=false)` invokes one catalog
+  action through semantic UI Automation without physical mouse or global keyboard input.
+  UI Automation can activate the verified editor window and reports that in the result.
+  Actions that can discard, delete, open external content, or change the desktop require
+  `confirm=true`. It can set `ValuePattern` fields when `value` is provided.
 - `get_background_editor_capabilities` reports whether Add Asset, Point Light/Light,
   File/Save, Layers, Properties, and project evidence are semantically available.
 - `get_editor_bridge_capabilities` reports the V0.7 read-only static boundary for the

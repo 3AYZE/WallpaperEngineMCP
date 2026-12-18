@@ -88,6 +88,8 @@ def test_stdio_server_exposes_restricted_v021_tools(tmp_path: Path) -> None:
                     "ensure_project_editor",
                     "inspect_editor_accessibility",
                     "get_background_editor_capabilities",
+                    "get_editor_action_catalog",
+                    "invoke_editor_action",
                     "get_editor_bridge_capabilities",
                     "get_scene_serialization_research",
                     "scan_public_schema_corpus",
@@ -137,7 +139,7 @@ def test_stdio_server_exposes_restricted_v021_tools(tmp_path: Path) -> None:
                 assert not health.isError
                 info = json.loads(next(part.text for part in health.content if hasattr(part, "text")))
                 assert info["version"] == "1.4.0"
-                assert len(response.tools) == 84
+                assert len(response.tools) == 86
                 assert info["background_mode"] is True
                 assert info["health"] == "ok"
                 assert info["toolManifest"]["toolCount"] == len(response.tools)
@@ -328,7 +330,7 @@ def test_stdio_template_edit_preview_restore(tmp_path: Path, template: str) -> N
                     return json.loads(next(p.text for p in result.content if hasattr(p, "text")))
 
                 info = await call("get_server_info")
-                assert info["background_mode"] and info["toolManifest"]["toolCount"] == 84
+                assert info["background_mode"] and info["toolManifest"]["toolCount"] == 86
                 assert not info["sourceStatus"]["changedSinceStartup"]
                 if template == "image2d":
                     from PIL import Image
