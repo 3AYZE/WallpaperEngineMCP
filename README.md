@@ -1,5 +1,26 @@
 # WallpaperEngineMCP
 
+MCP server for safe Wallpaper Engine project work. It lets an AI assistant
+find and open projects, inspect and edit files, check results, and run editor
+actions.
+
+## How to use
+
+1. Install Python 3 and the packages in `requirements.txt`.
+2. If the server is not inside a `projects/myprojects` folder, set the folder
+   paths as shown in the Configuration section.
+3. Start the server with `python server.py`.
+4. Connect your MCP client. See `.env.example` and `mcp_config.example.json`
+   for the options.
+5. Set `WALLPAPER_ENGINE_UI_AUTOMATION_ENABLED=true` if you need editor UI
+   actions.
+6. Call `work_on_project` to select a project. Then use `explore_project`,
+   `edit_project`, and `restore_project`.
+7. Call `open_project_editor` when you need the editor. It opens or checks the
+   selected project.
+
+Keep the editor window open and do not move the mouse while UI actions run.
+
 Background-first stdio MCP server for safe Wallpaper Engine project inspection,
 transactional editing, and offline Web wallpaper authoring. Legacy editor/UI tools
 are retained for explicit opt-in compatibility; normal workflows do not use them.
